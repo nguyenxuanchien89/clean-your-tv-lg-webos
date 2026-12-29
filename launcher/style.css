@@ -1505,8 +1505,10 @@ body.ribbon-editing #editHint {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 4px;
+}
+.settings-family-label > * {
+  margin: 0 12px 12px 0;
 }
 .settings-family-input {
   box-sizing: border-box;
