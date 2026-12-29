@@ -65,11 +65,25 @@ exports.create = function (options) {
     s.sockets.forEach(function (socket) {
       socket.destroy();
     });
-    Object.keys(s.files).forEach(function (q) {
-      try {
-        fs.unlinkSync(path.join(s.dir, s.files[q].filename));
-      } catch (_) {}
-    });
+    if (s.gallery) {
+      s.items.forEach(function (item) {
+        try {
+          fs.unlinkSync(path.join(s.dir, item.filename));
+        } catch (_) {}
+      });
+      if (s.pendingSlot) {
+        try {
+          fs.unlinkSync(path.join(s.dir, s.pendingSlot.filename));
+        } catch (_) {}
+        s.pendingSlot = null;
+      }
+    } else {
+      Object.keys(s.files).forEach(function (q) {
+        try {
+          fs.unlinkSync(path.join(s.dir, s.files[q].filename));
+        } catch (_) {}
+      });
+    }
     try {
       fs.rmdirSync(s.dir);
     } catch (_) {}
@@ -98,8 +112,371 @@ exports.create = function (options) {
     }
     return s;
   }
+  function ensureBaseAndCleanStale(totalObj) {
+    try {
+      fs.mkdirSync(base, 448);
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
+    var stat = fs.lstatSync(base);
+    if (
+      !stat.isDirectory() ||
+      stat.isSymbolicLink() ||
+      stat.mode & 63 ||
+      (typeof process.getuid === 'function' && stat.uid !== process.getuid())
+    )
+      throw error('unsafe directory');
+    // Recover bounded private leftovers after an interrupted service process.
+    fs.readdirSync(base).forEach(function (id) {
+      if (!/^[a-f0-9]{48}$/.test(id) || sessions[id]) return;
+      var dir = path.join(base, id),
+        entry = fs.lstatSync(dir);
+      if (!entry.isDirectory() || entry.isSymbolicLink())
+        throw error('unsafe directory');
+      var stale = Date.now() - entry.mtime.getTime() >= ttl;
+      fs.readdirSync(dir).forEach(function (filename) {
+        if (
+          ['4k.mp4', '1080p.mp4', 'photo.jpg', 'photo.png'].indexOf(filename) <
+            0 &&
+          !/^slot-[0-9]{1,9}\.(?:jpg|png)$/.test(filename)
+        )
+          return;
+        var name = path.join(dir, filename),
+          file;
+        try {
+          file = fs.lstatSync(name);
+        } catch (e) {
+          if (e.code === 'ENOENT') return;
+          throw e;
+        }
+        if (!file.isFile() || file.isSymbolicLink()) throw error('unsafe file');
+        if (stale) fs.unlinkSync(name);
+        else totalObj.total += file.size;
+      });
+      if (stale)
+        try {
+          fs.rmdirSync(dir);
+        } catch (_) {}
+    });
+  }
+  function totalSessionBytes() {
+    var total = 0,
+      pending = 0;
+    Object.keys(sessions).forEach(function (id) {
+      var session = sessions[id];
+      total += session.size;
+      if (session.gallery) {
+        if (session.pendingSlot)
+          pending += session.pendingSlot.size - session.pendingSlot.offset;
+      } else {
+        Object.keys(session.files).forEach(function (q) {
+          pending += session.files[q].size - session.files[q].offset;
+        });
+      }
+    });
+    return { total: total, pending: pending };
+  }
+  function validPhotoSignature(bytes, mediaType) {
+    return mediaType === 'image/png'
+      ? bytes.slice(0, 8).toString('hex') === '89504e470d0a1a0a'
+      : bytes.slice(0, 3).toString('hex') === 'ffd8ff';
+  }
+  function serveFile(req, res, s, f, filepath) {
+    function end(code) {
+      res.writeHead(code, {
+        'Connection': 'close',
+        'Cache-Control': 'no-store'
+      });
+      res.end();
+    }
+    var startPos = 0,
+      last = f.size - 1,
+      range = req.headers.range,
+      status = 200;
+    if (range) {
+      var match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (!match || (!match[1] && !match[2])) return end(416);
+      if (!match[1]) {
+        var suffix = +match[2];
+        if (!suffix || !isFinite(suffix)) return end(416);
+        startPos = Math.max(0, f.size - suffix);
+      } else {
+        startPos = +match[1];
+        if (match[2]) last = Math.min(last, +match[2]);
+      }
+      if (
+        !isFinite(startPos) ||
+        !isFinite(last) ||
+        startPos > last ||
+        startPos >= f.size
+      )
+        return end(416);
+      status = 206;
+    }
+    var headers = {
+      'Content-Type': f.mediaType,
+      'Content-Length': last - startPos + 1,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-store',
+      'Connection': 'close',
+      'Access-Control-Allow-Origin': 'null'
+    };
+    if (status === 206)
+      headers['Content-Range'] =
+        'bytes ' + startPos + '-' + last + '/' + f.size;
+    touch(s);
+    res.writeHead(status, headers);
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    var stream = fs.createReadStream(filepath, { start: startPos, end: last });
+    stream.on('error', function () {
+      res.destroy();
+    });
+    res.on('close', function () {
+      stream.destroy();
+    });
+    stream.pipe(res);
+  }
+  function startGallery(p) {
+    if (Object.keys(sessions).length + starting >= 2) throw error('busy');
+    var interval = p.slideIntervalMs === undefined ? 30000 : p.slideIntervalMs;
+    if (
+      typeof interval !== 'number' ||
+      !isFinite(interval) ||
+      interval % 1 ||
+      interval < 10000 ||
+      interval > 900000
+    )
+      throw error('invalid slide interval');
+    var active = totalSessionBytes();
+    if (active.total + reserved > 33554432) throw error('busy');
+    starting++;
+    return exports
+      .space(
+        active.pending + reserved + 1048576,
+        fs.existsSync(base) ? base : path.dirname(base)
+      )
+      .then(
+        function (storage) {
+          starting--;
+          if (storage.shortfall > 0) {
+            var full = error('storage full');
+            full.code = 'wallpaper-cache-storage-full';
+            full.storage = storage;
+            throw full;
+          }
+          var totalObj = { total: active.total + reserved };
+          ensureBaseAndCleanStale(totalObj);
+          if (totalObj.total > 33554432) throw error('busy');
+          var id = crypto.randomBytes(24).toString('hex'),
+            token = crypto.randomBytes(16).toString('hex'),
+            s = {
+              id: id,
+              gallery: true,
+              token: token,
+              maxSlots: 5,
+              slideIntervalMs: interval,
+              nextSeq: 0,
+              lastServedSeq: -1,
+              items: [],
+              pendingSlot: null,
+              size: 0,
+              dir: path.join(base, id),
+              sockets: [],
+              dead: false,
+              server: null,
+              galleryUrl: '',
+              release: null
+            };
+          fs.mkdirSync(s.dir, 448);
+          return new Promise(function (resolve, reject) {
+            s.server = http.createServer(function (req, res) {
+              function end(code) {
+                res.writeHead(code, {
+                  'Connection': 'close',
+                  'Cache-Control': 'no-store'
+                });
+                res.end();
+              }
+              if (
+                s.dead ||
+                req.socket.remoteAddress !== '127.0.0.1' ||
+                (req.headers.origin && req.headers.origin !== 'null') ||
+                ['GET', 'HEAD'].indexOf(req.method) < 0
+              )
+                return end(403);
+              if (req.url === '/' + token + '/gallery.json') {
+                var body = Buffer.from(
+                  JSON.stringify({
+                    version: 1,
+                    slideIntervalMs: s.slideIntervalMs,
+                    items: s.items.map(function (item) {
+                      return { seq: item.seq, url: item.url };
+                    })
+                  }),
+                  'utf8'
+                );
+                touch(s);
+                res.writeHead(200, {
+                  'Content-Type': 'application/json',
+                  'Content-Length': body.length,
+                  'Cache-Control': 'no-store',
+                  'Connection': 'close',
+                  'Access-Control-Allow-Origin': 'null'
+                });
+                if (req.method === 'HEAD') res.end();
+                else res.end(body);
+                return;
+              }
+              var matched = null;
+              for (var i = 0; i < s.items.length; i++) {
+                if (req.url === '/' + token + '/' + s.items[i].filename) {
+                  matched = s.items[i];
+                  break;
+                }
+              }
+              if (!matched) return end(404);
+              if (req.method === 'GET' && matched.seq > s.lastServedSeq)
+                s.lastServedSeq = matched.seq;
+              serveFile(
+                req,
+                res,
+                s,
+                matched,
+                path.join(s.dir, matched.filename)
+              );
+            });
+            s.server.on('connection', function (socket) {
+              s.sockets.push(socket);
+              socket.setTimeout(15000, function () {
+                socket.destroy();
+              });
+              socket.on('close', function () {
+                var idx = s.sockets.indexOf(socket);
+                if (idx >= 0) s.sockets.splice(idx, 1);
+              });
+            });
+            s.server.on('error', function (e) {
+              remove(s);
+              reject(e);
+            });
+            s.server.listen(0, '127.0.0.1', function () {
+              if (s.dead) {
+                s.server.close();
+                reject(error('expired'));
+                return;
+              }
+              if (typeof options.hold === 'function')
+                s.release = options.hold();
+              s.port = s.server.address().port;
+              s.galleryUrl =
+                'http://127.0.0.1:' + s.port + '/' + token + '/gallery.json';
+              sessions[id] = s;
+              touch(s);
+              resolve({
+                sessionId: id,
+                galleryUrl: s.galleryUrl,
+                storage: storage
+              });
+            });
+          });
+        },
+        function (e) {
+          starting--;
+          throw e;
+        }
+      );
+  }
+  function prepareGallerySlot(p) {
+    var s = current(p);
+    if (!s.gallery || s.pendingSlot) throw error('busy');
+    var slot = p.gallerySlot;
+    if (
+      !slot ||
+      typeof slot !== 'object' ||
+      slot.seq !== s.nextSeq ||
+      ['image/jpeg', 'image/png'].indexOf(slot.mediaType) < 0 ||
+      typeof slot.size !== 'number' ||
+      !isFinite(slot.size) ||
+      slot.size % 1 ||
+      slot.size < 1 ||
+      slot.size > 2097152 ||
+      typeof slot.sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(slot.sha256)
+    )
+      throw error('invalid variant');
+    // Evict oldest eligible slot so committed files stay <= maxSlots (5)
+    // while never evicting lastServedSeq or the newest committed slot.
+    while (s.items.length >= s.maxSlots) {
+      var newestSeq = s.items[s.items.length - 1].seq;
+      var victim = -1;
+      for (var i = 0; i < s.items.length; i++) {
+        if (
+          s.items[i].seq !== s.lastServedSeq &&
+          s.items[i].seq !== newestSeq
+        ) {
+          victim = i;
+          break;
+        }
+      }
+      if (victim < 0) break;
+      var evicted = s.items.splice(victim, 1)[0];
+      s.size = Math.max(0, s.size - evicted.size);
+      try {
+        fs.unlinkSync(path.join(s.dir, evicted.filename));
+      } catch (_) {}
+    }
+    var active = totalSessionBytes();
+    if (
+      s.size + slot.size > 16777216 ||
+      active.total + reserved + slot.size > 33554432
+    )
+      throw error('busy');
+    reserved += slot.size;
+    return exports
+      .space(
+        active.pending + reserved + 1048576,
+        fs.existsSync(base) ? base : path.dirname(base)
+      )
+      .then(
+        function (storage) {
+          reserved -= slot.size;
+          if (s.dead || sessions[s.id] !== s) throw error('expired');
+          if (storage.shortfall > 0) {
+            var full = error('storage full');
+            full.code = 'wallpaper-cache-storage-full';
+            full.storage = storage;
+            throw full;
+          }
+          var filename =
+            'slot-' +
+            slot.seq +
+            (slot.mediaType === 'image/png' ? '.png' : '.jpg');
+          var fd = fs.openSync(path.join(s.dir, filename), 'wx', 384);
+          fs.closeSync(fd);
+          s.pendingSlot = {
+            seq: slot.seq,
+            size: slot.size,
+            sha256: slot.sha256,
+            offset: 0,
+            mediaType: slot.mediaType,
+            filename: filename
+          };
+          touch(s);
+          return { sessionId: s.id, seq: slot.seq };
+        },
+        function (e) {
+          reserved -= slot.size;
+          throw e;
+        }
+      );
+  }
   function start(p) {
     return Promise.resolve().then(function () {
+      if (p && p.gallery === true) return startGallery(p);
+      if (p && p.gallerySlot) return prepareGallerySlot(p);
       if (Object.keys(sessions).length + starting >= 2) throw error('busy');
       if (
         !p ||
@@ -148,15 +525,9 @@ exports.create = function (options) {
       });
       if (total > 16777216) throw error('too large');
       var ownSize = total,
-        needed = total + reserved;
-      total += reserved;
-      Object.keys(sessions).forEach(function (id) {
-        var session = sessions[id];
-        total += session.size;
-        Object.keys(session.files).forEach(function (q) {
-          needed += session.files[q].size - session.files[q].offset;
-        });
-      });
+        active = totalSessionBytes(),
+        needed = total + reserved + active.pending;
+      total += reserved + active.total;
       if (total > 33554432) throw error('busy');
       starting++;
       reserved += ownSize;
@@ -175,50 +546,9 @@ exports.create = function (options) {
               full.storage = storage;
               throw full;
             }
-            try {
-              fs.mkdirSync(base, 448);
-            } catch (e) {
-              if (e.code !== 'EEXIST') throw e;
-            }
-            var stat = fs.lstatSync(base);
-            if (
-              !stat.isDirectory() ||
-              stat.isSymbolicLink() ||
-              stat.mode & 63 ||
-              (typeof process.getuid === 'function' &&
-                stat.uid !== process.getuid())
-            )
-              throw error('unsafe directory');
-            // Recover bounded private leftovers after an interrupted service process.
-            fs.readdirSync(base).forEach(function (id) {
-              if (!/^[a-f0-9]{48}$/.test(id) || sessions[id]) return;
-              var dir = path.join(base, id),
-                entry = fs.lstatSync(dir);
-              if (!entry.isDirectory() || entry.isSymbolicLink())
-                throw error('unsafe directory');
-              var stale = Date.now() - entry.mtime.getTime() >= ttl;
-              ['4k.mp4', '1080p.mp4', 'photo.jpg', 'photo.png'].forEach(
-                function (filename) {
-                  var name = path.join(dir, filename),
-                    file;
-                  try {
-                    file = fs.lstatSync(name);
-                  } catch (e) {
-                    if (e.code === 'ENOENT') return;
-                    throw e;
-                  }
-                  if (!file.isFile() || file.isSymbolicLink())
-                    throw error('unsafe file');
-                  if (stale) fs.unlinkSync(name);
-                  else total += file.size;
-                }
-              );
-              if (stale)
-                try {
-                  fs.rmdirSync(dir);
-                } catch (_) {}
-            });
-            if (total > 33554432) throw error('busy');
+            var totalObj = { total: total };
+            ensureBaseAndCleanStale(totalObj);
+            if (totalObj.total > 33554432) throw error('busy');
 
             var id = crypto.randomBytes(24).toString('hex'),
               s = {
@@ -261,11 +591,14 @@ exports.create = function (options) {
   }
   function write(p) {
     var s = current(p),
-      f =
-        Object.prototype.hasOwnProperty.call(s.files, p.quality) &&
-        s.files[p.quality];
+      f = s.gallery
+        ? s.pendingSlot && p.quality === 'slot-' + s.pendingSlot.seq
+          ? s.pendingSlot
+          : null
+        : !s.server &&
+          Object.prototype.hasOwnProperty.call(s.files, p.quality) &&
+          s.files[p.quality];
     if (
-      s.server ||
       !f ||
       p.offset !== f.offset ||
       typeof p.data !== 'string' ||
@@ -291,6 +624,45 @@ exports.create = function (options) {
   function commit(p) {
     return Promise.resolve().then(function () {
       var s = current(p);
+      if (s.gallery) {
+        var slot = s.pendingSlot;
+        if (!slot || p.seq !== slot.seq) throw error('invalid slot');
+        var filepath = path.join(s.dir, slot.filename);
+        try {
+          var slotBytes = fs.readFileSync(filepath);
+          if (
+            slot.offset !== slot.size ||
+            crypto.createHash('sha256').update(slotBytes).digest('hex') !==
+              slot.sha256
+          )
+            throw error('hash mismatch');
+          if (!validPhotoSignature(slotBytes, slot.mediaType))
+            throw error('invalid photo signature');
+        } catch (e) {
+          s.pendingSlot = null;
+          try {
+            fs.unlinkSync(filepath);
+          } catch (_) {}
+          throw e;
+        }
+        s.pendingSlot = null;
+        s.size += slot.size;
+        s.items.push({
+          seq: slot.seq,
+          size: slot.size,
+          mediaType: slot.mediaType,
+          filename: slot.filename,
+          url:
+            'http://127.0.0.1:' + s.port + '/' + s.token + '/' + slot.filename
+        });
+        s.nextSeq += 1;
+        touch(s);
+        return {
+          handles: { gallery: s.galleryUrl },
+          count: s.items.length,
+          lastServedSeq: s.lastServedSeq
+        };
+      }
       if (s.server) throw error('already committed');
       try {
         Object.keys(s.files).forEach(function (q) {
@@ -303,12 +675,7 @@ exports.create = function (options) {
             throw error('hash mismatch');
           // Check the declared photo container before publishing its MIME type.
           // Image decoding/dimension checks remain with the uploader/renderer.
-          if (
-            q === 'photo' &&
-            (f.mediaType === 'image/png'
-              ? bytes.slice(0, 8).toString('hex') !== '89504e470d0a1a0a'
-              : bytes.slice(0, 3).toString('hex') !== 'ffd8ff')
-          )
+          if (q === 'photo' && !validPhotoSignature(bytes, f.mediaType))
             throw error('invalid photo signature');
         });
       } catch (e) {
@@ -336,61 +703,8 @@ exports.create = function (options) {
             return req.url === '/' + token + '/' + s.files[q].filename;
           })[0];
           if (!quality) return end(404);
-          var f = s.files[quality],
-            start = 0,
-            last = f.size - 1,
-            range = req.headers.range,
-            status = 200;
-          if (range) {
-            var match = /^bytes=(\d*)-(\d*)$/.exec(range);
-            if (!match || (!match[1] && !match[2])) return end(416);
-            if (!match[1]) {
-              var suffix = +match[2];
-              if (!suffix || !isFinite(suffix)) return end(416);
-              start = Math.max(0, f.size - suffix);
-            } else {
-              start = +match[1];
-              if (match[2]) last = Math.min(last, +match[2]);
-            }
-            if (
-              !isFinite(start) ||
-              !isFinite(last) ||
-              start > last ||
-              start >= f.size
-            )
-              return end(416);
-            status = 206;
-          }
-          var headers = {
-            'Content-Type': f.mediaType,
-            'Content-Length': last - start + 1,
-            'Accept-Ranges': 'bytes',
-            'Cache-Control': 'no-store',
-            'Connection': 'close',
-            'Access-Control-Allow-Origin': 'null'
-          };
-          if (status === 206)
-            headers['Content-Range'] =
-              'bytes ' + start + '-' + last + '/' + f.size;
-          // Only an authenticated fixed route with a valid range renews the
-          // lease; the popup may retain photo bytes with bounded HEAD probes.
-          touch(s);
-          res.writeHead(status, headers);
-          if (req.method === 'HEAD') {
-            res.end();
-            return;
-          }
-          var stream = fs.createReadStream(path.join(s.dir, f.filename), {
-            start: start,
-            end: last
-          });
-          stream.on('error', function () {
-            res.destroy();
-          });
-          res.on('close', function () {
-            stream.destroy();
-          });
-          stream.pipe(res);
+          var f = s.files[quality];
+          serveFile(req, res, s, f, path.join(s.dir, f.filename));
         });
         s.server.on('connection', function (socket) {
           s.sockets.push(socket);
@@ -435,6 +749,12 @@ exports.create = function (options) {
     keepAlive: function (p) {
       var s = current(p);
       touch(s);
+      if (s.gallery)
+        return {
+          lastServedSeq: s.lastServedSeq,
+          nextSeq: s.nextSeq,
+          count: s.items.length
+        };
       return {};
     },
     stop: function (p) {
