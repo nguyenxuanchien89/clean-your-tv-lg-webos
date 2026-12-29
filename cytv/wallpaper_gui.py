@@ -3,7 +3,7 @@ import threading
 
 from PySide6.QtCore import QObject, Signal, QRect, Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
                               QLineEdit, QProgressBar, QPushButton, QSlider, QVBoxLayout)
 from cytv.errors import is_storage_full, COMPUTER_STORAGE_FULL, UserError
 from cytv import wallpaper
@@ -26,9 +26,10 @@ class WallpaperDialog(QDialog):
                            'QSlider::handle:horizontal { width: 16px; margin: -6px 0; background: #e0d4c4; border: 1px solid #8e7b68; border-radius: 8px; }'
                            'QSlider::handle:horizontal:focus { border: 2px solid #fff8eb; }')
         self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.resize(740,740)
+        self.resize(740,760)
         self.busy = False
         self.path = None
+        self.album_paths = []
         self.image = None
         self.is_video = False
         self.worker = None
@@ -40,7 +41,10 @@ class WallpaperDialog(QDialog):
         title = QLabel(tr('Your photo or video on your TV')); title.setObjectName('title'); layout.addWidget(title)
         instructions = QLabel(tr('On your TV, open Settings → Wallpapers → Receive from CYTV. Keep that screen open, then enter its private IPv4 address and six-digit PIN below.'))
         instructions.setWordWrap(True); layout.addWidget(instructions)
-        self.choose = QPushButton(tr('Choose photo or video')); self.choose.clicked.connect(self.choose_file); layout.addWidget(self.choose)
+        choose_row = QHBoxLayout(); layout.addLayout(choose_row)
+        self.choose = QPushButton(tr('Choose photo or video')); self.choose.clicked.connect(self.choose_file); choose_row.addWidget(self.choose)
+        self.choose_album = QPushButton(tr('Choose multiple photos (Screensaver album)')); self.choose_album.clicked.connect(self.choose_album_files); choose_row.addWidget(self.choose_album)
+        self.crop_album = QCheckBox(tr('Crop photos to 16:9 (fill screen)')); self.crop_album.setChecked(False); self.crop_album.hide(); layout.addWidget(self.crop_album)
         self.preview = QLabel(); self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter); self.preview.setFixedHeight(170); layout.addWidget(self.preview)
         self.source_info = QLabel(tr('Choose photo or video')); self.source_info.setWordWrap(True); layout.addWidget(self.source_info)
         form = QFormLayout(); layout.addLayout(form)
@@ -66,17 +70,39 @@ class WallpaperDialog(QDialog):
             try: self.load_file(path)
             except (ValueError,OSError,UserError) as error: self.status.setText(tr(str(error)))
 
+    def choose_album_files(self):
+        paths,_ = QFileDialog.getOpenFileNames(self,tr('Choose multiple photos (Screensaver album)'),'','Photos (*.jpg *.jpeg *.png)')
+        if paths:
+            try: self.load_album(paths)
+            except (ValueError,OSError,UserError) as error: self.status.setText(tr(str(error)))
+
     def load_file(self,path):
         from pathlib import Path
         is_video = Path(path).suffix.lower() in wallpaper.VIDEO_FORMATS
         image = None if is_video else wallpaper.load_image(path)
-        self.path,self.image,self.is_video = path,image,is_video
+        self.path,self.album_paths,self.image,self.is_video = path,[],image,is_video
+        self.crop_album.hide()
+        self.send_button.setText(tr('Prepare and send wallpaper'))
         if is_video:
             self.preview.clear()
             self.source_info.setText(Path(path).name + '\n' + tr('Video: 1–60 seconds, up to 4K. Sound is removed; lower resolutions use compatible 1080p output.'))
         for widget in (self.zoom,self.horizontal,self.vertical): widget.setEnabled(not is_video)
         self.zoom.setValue(100); self.horizontal.setValue(50); self.vertical.setValue(50)
         self.update_preview(); self.send_button.setEnabled(True); self.status.clear()
+
+    def load_album(self,paths):
+        paths = list(paths)
+        if not 1 <= len(paths) <= wallpaper.ALBUM_MAX_PHOTOS:
+            raise ValueError(f'Choose between 1 and {wallpaper.ALBUM_MAX_PHOTOS} JPG or PNG photos.')
+        first = wallpaper.load_image(paths[0])
+        self.path,self.album_paths,self.image,self.is_video = None,paths,None,False
+        preview = first.scaled(560,170,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)
+        self.preview.setPixmap(QPixmap.fromImage(preview))
+        for widget in (self.zoom,self.horizontal,self.vertical): widget.setEnabled(False)
+        self.crop_album.show()
+        self.source_info.setText(f'{len(paths)} / {wallpaper.ALBUM_MAX_PHOTOS} JPG/PNG · Settings → Screensaver → Add photos')
+        self.send_button.setText(tr('Prepare and send photos') + f' ({len(paths)})')
+        self.send_button.setEnabled(True); self.status.clear()
 
     def crop(self):
         return wallpaper.crop_rect(self.image.width(),self.image.height(),self.zoom.value()/100,self.horizontal.value()/100,self.vertical.value()/100)
@@ -90,10 +116,12 @@ class WallpaperDialog(QDialog):
         self.source_info.setText(tr('Original') + f': {self.image.width()} × {self.image.height()} · ' + tr('Crop') + f': {crop[2]} × {crop[3]}\n' + tr(quality))
 
     def send(self):
-        if self.busy or self.path is None: return
+        if self.busy or (self.path is None and not self.album_paths): return
         try: wallpaper.destination(self.address.text().strip(),self.pin.text())
         except ValueError as error: self.status.setText(tr(str(error))); return
-        path,crop,host,pin = self.path,None if self.is_video else self.crop(),self.address.text().strip(),self.pin.text()
+        album_paths = list(self.album_paths)
+        crop_album = self.crop_album.isChecked()
+        path,crop,host,pin = self.path,None if (self.is_video or album_paths) else self.crop(),self.address.text().strip(),self.pin.text()
         self.cancel_event = threading.Event()
         self.storage_lines.clear(); self.storage_info.clear()
         self.busy = True
@@ -103,9 +131,13 @@ class WallpaperDialog(QDialog):
         is_video = self.is_video
         def work():
             try:
-                envelope = wallpaper.prepare_video(path,cancel=self.cancel_event,progress=self.events.progress.emit) if is_video else wallpaper.prepare(path,crop=crop,cancel=self.cancel_event,progress=self.events.progress.emit)
-                wallpaper.upload(host,pin,envelope,cancel=self.cancel_event,progress=self.events.progress.emit)
-                message = 'Received by TV. Check the background on the TV.'
+                if album_paths:
+                    result = wallpaper.upload_album(host,pin,album_paths,crop_16_9=crop_album,cancel=self.cancel_event,progress=self.events.progress.emit)
+                    message = f'Sent {result["sent"]} / {result["total"]} photos to TV. Press Done on the TV.'
+                else:
+                    envelope = wallpaper.prepare_video(path,cancel=self.cancel_event,progress=self.events.progress.emit) if is_video else wallpaper.prepare(path,crop=crop,cancel=self.cancel_event,progress=self.events.progress.emit)
+                    wallpaper.upload(host,pin,envelope,cancel=self.cancel_event,progress=self.events.progress.emit)
+                    message = 'Received by TV. Check the background on the TV.'
             except wallpaper.Cancelled: message = 'Cancelled. Your current TV wallpaper is unchanged.'
             except (ValueError,OSError,UserError) as error:
                 message = COMPUTER_STORAGE_FULL if is_storage_full(error) else str(error)
@@ -121,8 +153,9 @@ class WallpaperDialog(QDialog):
             self.status.setText(tr(text))
 
     def set_controls(self,enabled):
-        for widget in (self.choose,self.address,self.pin,self.send_button): widget.setEnabled(enabled)
-        for widget in (self.zoom,self.horizontal,self.vertical): widget.setEnabled(enabled and not self.is_video)
+        for widget in (self.choose,self.choose_album,self.address,self.pin,self.send_button): widget.setEnabled(enabled)
+        self.crop_album.setEnabled(enabled and bool(self.album_paths))
+        for widget in (self.zoom,self.horizontal,self.vertical): widget.setEnabled(enabled and not self.is_video and not self.album_paths)
 
     def finished_work(self,message):
         self.busy = False
@@ -145,4 +178,4 @@ class WallpaperDialog(QDialog):
         if self.busy:
             self.close_when_done = True; self.cancel_work(); event.ignore()
         else:
-            self.pin.clear(); self.image = None; self.path = None; self.preview.clear(); event.accept()
+            self.pin.clear(); self.image = None; self.path = None; self.album_paths = []; self.preview.clear(); event.accept()

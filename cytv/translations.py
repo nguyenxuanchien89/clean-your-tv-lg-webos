@@ -1461,6 +1461,12 @@ Open Clean Your TV on the TV to continue setup?|Clean Your TV auf dem Fernseher 
 Continue setup on the TV.|Setze die Einrichtung auf dem Fernseher fort.|Continúa la instalación en el televisor.|Continue a instalação na TV.|Poursuivez la configuration sur le téléviseur.|Continua la configurazione sul televisore.|TV에서 설정을 계속하세요.|टीवी पर सेटअप जारी रखें।|Kontynuuj konfigurację na telewizorze.|Продолжите установку на телевизоре.|请在电视上继续设置。|請在電視上繼續設定。|Pokračujte v nastavení na televizoru.
 """
 
+ROWS += """
+Choose multiple photos (Screensaver album)|Mehrere Fotos wählen (Bildschirmschoner-Album)|Elegir varias fotos (álbum del protector de pantalla)|Escolher várias fotos (álbum do protetor de tela)|Choisir plusieurs photos (album d’économiseur d’écran)|Scegli più foto (album salvaschermo)|여러 사진 선택(화면 보호기 앨범)|कई फ़ोटो चुनें (स्क्रीनसेवर एल्बम)|Wybierz wiele zdjęć (album wygaszacza)|Выбрать несколько фото (альбом заставки)|选择多张照片（屏保相册）|選擇多張相片（螢幕保護程式相簿）|Vybrat více fotografií (album spořiče)
+Crop photos to 16:9 (fill screen)|Fotos auf 16:9 zuschneiden (Vollbild)|Recortar fotos a 16:9 (llenar pantalla)|Recortar fotos em 16:9 (preencher tela)|Recadrer les photos en 16:9 (plein écran)|Ritaglia le foto in 16:9 (schermo intero)|사진을 16:9로 자르기(화면 채우기)|फ़ोटो को 16:9 में क्रॉप करें (स्क्रीन भरें)|Przytnij zdjęcia do 16:9 (wypełnij ekran)|Обрезать фото до 16:9 (на весь экран)|裁剪照片为 16:9（填满屏幕）|將相片裁切為 16:9（填滿螢幕）|Oříznout fotografie na 16:9 (vyplnit obrazovku)
+Prepare and send photos|Fotos vorbereiten und senden|Preparar y enviar fotos|Preparar e enviar fotos|Préparer et envoyer les photos|Prepara e invia le foto|사진 준비 및 전송|फ़ोटो तैयार करें और भेजें|Przygotuj i wyślij zdjęcia|Подготовить и отправить фото|准备并发送照片|準備並傳送相片|Připravit a odeslat fotografie
+"""
+
 MESSAGES = {}
 for row in ROWS.strip().splitlines():
     if not row.strip():
