@@ -2858,12 +2858,70 @@
       .then(start)
       .catch(function () {});
   }
+  if (!window.HomeFamilyLabel) {
+    var FAMILY_LABEL_KEY = 'tvhome.familyLabel.v1';
+    var FAMILY_LABEL_DEFAULT = 'Ba-mẹ-Bee-Leo';
+    var readFamilyLabel = function () {
+      var result = { enabled: true, text: FAMILY_LABEL_DEFAULT };
+      try {
+        var raw = localStorage.getItem(FAMILY_LABEL_KEY);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            if (typeof parsed.enabled === 'boolean')
+              result.enabled = parsed.enabled;
+            if (typeof parsed.text === 'string')
+              result.text = parsed.text.trim().slice(0, 48);
+          }
+        }
+      } catch (_) {}
+      return result;
+    };
+    var renderFamilyLabel = function () {
+      var badge = document.getElementById('familyBadge');
+      if (!badge) return;
+      var current = readFamilyLabel();
+      badge.textContent = current.text;
+      badge.hidden = !current.enabled || !current.text;
+    };
+    var setFamilyLabel = function (changes) {
+      var current = readFamilyLabel();
+      var next = {
+        enabled:
+          changes && typeof changes.enabled === 'boolean'
+            ? changes.enabled
+            : current.enabled,
+        text:
+          changes && typeof changes.text === 'string'
+            ? changes.text.trim().slice(0, 48)
+            : current.text
+      };
+      try {
+        localStorage.setItem(FAMILY_LABEL_KEY, JSON.stringify(next));
+      } catch (_) {}
+      renderFamilyLabel();
+      try {
+        var evt = document.createEvent('Event');
+        evt.initEvent('home-family-label-change', false, false);
+        document.dispatchEvent(evt);
+      } catch (_) {}
+      return next;
+    };
+    window.HomeFamilyLabel = {
+      get: readFamilyLabel,
+      set: setFamilyLabel,
+      render: renderFamilyLabel
+    };
+  }
+  window.HomeFamilyLabel.render();
+
   window.HomeUIReady = (
     window.ThemeManager
       ? ThemeManager.start(presentHome)
       : Promise.resolve().then(presentHome)
   ).then(function () {
     window.RootLauncherRendered = true;
+    window.HomeFamilyLabel.render();
     // Optional modules start independently after required presentation.
     if (window.HomeWeather)
       startOptional(function () {
