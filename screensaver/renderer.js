@@ -2,6 +2,7 @@
   'use strict';
   var doc = root.document;
   var photo = doc.getElementById('photo');
+  var photoB = doc.getElementById('photoB');
   var video = doc.getElementById('video');
   var clock = doc.getElementById('clock');
   var clockTime = doc.getElementById('clockTime');
@@ -46,24 +47,42 @@
     };
   }
 
+  function clearPhoto(el) {
+    if (!el) return;
+    el.onload = el.onerror = null;
+    el.className = '';
+    el.removeAttribute('src');
+    el.hidden = true;
+  }
+
   function releaseMedia(session) {
     session.contentEpoch += 1;
     root.clearTimeout(session.mediaTimer);
     root.clearInterval(session.cacheTimer);
     session.cacheTimer = null;
+    root.clearInterval(session.slideTimer);
+    session.slideTimer = null;
+    root.clearTimeout(session.fadeTimer);
+    session.fadeTimer = null;
+    if (session.galleryRequest) {
+      try {
+        session.galleryRequest.abort();
+      } catch (_) {}
+      session.galleryRequest = null;
+    }
     root.clearInterval(session.ambientTimer);
     ambient.hidden = true;
     ambient.children[0].className = ambient.children[1].className = '';
     setClock(session, false);
-    photo.onload = photo.onerror = null;
     video.onplaying = video.onerror = null;
     if (video.hasAttribute('src')) {
       video.pause();
       video.removeAttribute('src');
       video.load();
     }
-    photo.removeAttribute('src');
-    photo.hidden = video.hidden = clock.hidden = true;
+    clearPhoto(photo);
+    clearPhoto(photoB);
+    video.hidden = clock.hidden = true;
   }
 
   function dispose(session) {
@@ -285,11 +304,167 @@
     } catch (_) {}
   }
 
+  function renderGallery(
+    session,
+    epoch,
+    galleryUrl,
+    intervalMs,
+    ready,
+    failed
+  ) {
+    var prefix = galleryUrl.slice(0, -12);
+    var activeLayer = photo;
+    var currentSeq = -1;
+    var started = false;
+    var loadingNext = false;
+
+    function parseItems(text) {
+      var parsed = JSON.parse(text);
+      if (!parsed || !Array.isArray(parsed.items)) return [];
+      var out = [];
+      for (var i = 0; i < parsed.items.length; i++) {
+        var item = parsed.items[i];
+        if (
+          !item ||
+          typeof item.seq !== 'number' ||
+          typeof item.url !== 'string' ||
+          item.url.indexOf(prefix) !== 0 ||
+          !/^slot-[0-9]{1,9}\.(?:jpg|png)$/.test(item.url.slice(prefix.length))
+        )
+          continue;
+        out.push({ seq: item.seq, url: item.url });
+      }
+      return out;
+    }
+
+    function fetchManifest(done) {
+      if (!live(session, epoch)) return;
+      if (session.galleryRequest) {
+        try {
+          session.galleryRequest.abort();
+        } catch (_) {}
+      }
+      var xhr = new root.XMLHttpRequest();
+      session.galleryRequest = xhr;
+      function finish(err, items) {
+        if (session.galleryRequest === xhr) session.galleryRequest = null;
+        if (!live(session, epoch)) return;
+        done(err, items);
+      }
+      xhr.onload = function () {
+        if (xhr.status !== 200 || xhr.responseText.length > 65536)
+          return finish(true);
+        try {
+          finish(false, parseItems(xhr.responseText));
+        } catch (_) {
+          finish(true);
+        }
+      };
+      xhr.onerror =
+        xhr.ontimeout =
+        xhr.onabort =
+          function () {
+            finish(true);
+          };
+      try {
+        xhr.open('GET', galleryUrl, true);
+        xhr.timeout = 3000;
+        xhr.send();
+      } catch (_) {
+        finish(true);
+      }
+    }
+
+    function pickNext(items) {
+      if (!items || !items.length) return null;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].seq > currentSeq) return items[i];
+      }
+      if (items.length > 1 && items[0].seq !== currentSeq) return items[0];
+      return null;
+    }
+
+    function advance() {
+      if (!live(session, epoch) || !started || loadingNext) return;
+      loadingNext = true;
+      fetchManifest(function (err, items) {
+        if (err || !live(session, epoch)) {
+          loadingNext = false;
+          return;
+        }
+        var nextItem = pickNext(items);
+        if (!nextItem) {
+          loadingNext = false;
+          return;
+        }
+        var incoming = activeLayer === photo && photoB ? photoB : photo;
+        var outgoing = activeLayer;
+        incoming.onload = function () {
+          incoming.onload = incoming.onerror = null;
+          loadingNext = false;
+          if (!live(session, epoch)) return;
+          if (!incoming.naturalWidth) {
+            clearPhoto(incoming);
+            return;
+          }
+          root.clearTimeout(session.fadeTimer);
+          incoming.hidden = false;
+          incoming.className = 'photo-visible';
+          if (outgoing !== incoming) outgoing.className = '';
+          activeLayer = incoming;
+          currentSeq = nextItem.seq;
+          if (outgoing !== incoming) {
+            session.fadeTimer = root.setTimeout(function () {
+              if (!live(session, epoch)) return;
+              if (activeLayer !== outgoing) clearPhoto(outgoing);
+            }, 1100);
+          }
+        };
+        incoming.onerror = function () {
+          incoming.onload = incoming.onerror = null;
+          loadingNext = false;
+          if (activeLayer !== incoming) clearPhoto(incoming);
+        };
+        incoming.src = nextItem.url;
+      });
+    }
+
+    fetchManifest(function (err, items) {
+      if (!live(session, epoch)) return;
+      if (err || !items || !items.length) return failed();
+      var first = items[0];
+      photo.onload = function () {
+        photo.onload = photo.onerror = null;
+        if (!live(session, epoch)) return;
+        if (!photo.naturalWidth) return failed();
+        photo.hidden = false;
+        photo.className = 'photo-visible';
+        activeLayer = photo;
+        currentSeq = first.seq;
+        started = true;
+        session.slideTimer = root.setInterval(advance, intervalMs);
+        root.requestAnimationFrame(ready);
+      };
+      photo.onerror = function () {
+        photo.onload = photo.onerror = null;
+        failed();
+      };
+      photo.src = first.url;
+    });
+  }
+
   function render(session, content) {
     if (!content || typeof content !== 'object') return close();
     var mode = content.mode;
     var bundled = bundledBackground(content);
     var cached = cacheUrl(content);
+    var isGallery =
+      mode === 'photo' && cached && /\/gallery\.json$/.test(cached);
+    var slideInterval =
+      typeof content.slideIntervalMs === 'number' &&
+      isFinite(content.slideIntervalMs)
+        ? Math.max(10000, Math.min(900000, Math.round(content.slideIntervalMs)))
+        : 30000;
     var assetPath =
       bundled &&
       (((content.quality === '1080p' || session.hdFallback === bundled.id) &&
@@ -305,7 +480,11 @@
       content.clock
     );
     doc.documentElement.lang = session.clock ? session.clock.locale : 'en';
-    var key = mode + '\n' + (typeof url === 'string' ? url : '');
+    var key =
+      mode +
+      '\n' +
+      (typeof url === 'string' ? url : '') +
+      (isGallery ? '\n' + slideInterval : '');
     if (key === session.contentKey) {
       if (mode !== 'clock' && session.mediaState === 'ready')
         setClock(
@@ -363,10 +542,13 @@
           } catch (_) {}
         }, 25000);
     }
-    if (mode === 'photo') {
+    if (isGallery) {
+      renderGallery(session, epoch, cached, slideInterval, ready, failed);
+    } else if (mode === 'photo') {
       photo.onload = function () {
         if (!photo.naturalWidth) return failed();
         photo.hidden = false;
+        photo.className = 'photo-visible';
         root.requestAnimationFrame(ready);
       };
       photo.onerror = failed;
