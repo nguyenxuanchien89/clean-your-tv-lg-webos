@@ -48,7 +48,7 @@ ROOT_HOME_FILES = (
     'fonts/NotoSansSC.ttf', 'fonts/NotoSansSC-OFL.txt',
     'fonts/NotoSansTC.ttf', 'fonts/NotoSansTC-OFL.txt', 'fonts/OFL.txt',
     *THEME_FILES,
-    'screensaver-idle.js', 'screensaver-personal.js', 'screensaver-settings.js',
+    'screensaver-idle.js', 'screensaver-album.js', 'screensaver-personal.js', 'screensaver-settings.js',
     'screensaver-settings.css',
 )
 LAUNCHER_FILES = ROOT_HOME_FILES + (

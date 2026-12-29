@@ -248,8 +248,117 @@
       }
     });
   }
+  function prepareGallery(slideIntervalMs, cancelled) {
+    if (cancelled && cancelled()) return Promise.reject(Error('Cancelled'));
+    var disposed = false,
+      session = null,
+      galleryUrl = '';
+    function stopped(id) {
+      return id
+        ? rpc('wallpaperCacheStop', { sessionId: id }).catch(function () {})
+        : Promise.resolve();
+    }
+    function open(cancelPending) {
+      if (disposed || (cancelPending && cancelPending()))
+        return Promise.reject(Error('Cancelled'));
+      if (session && galleryUrl)
+        return Promise.resolve({ sessionId: session, galleryUrl: galleryUrl });
+      return rpc('wallpaperCacheStart', {
+        gallery: true,
+        slideIntervalMs: slideIntervalMs || 30000
+      }).then(function (value) {
+        if (
+          typeof value.sessionId !== 'string' ||
+          !/^[a-f0-9]{48}$/.test(value.sessionId) ||
+          typeof value.galleryUrl !== 'string' ||
+          !/^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/[a-f0-9]{32}\/gallery\.json$/.test(
+            value.galleryUrl
+          )
+        ) {
+          if (value && typeof value.sessionId === 'string')
+            stopped(value.sessionId);
+          throw Error('Invalid wallpaper gallery session');
+        }
+        if (disposed || (cancelPending && cancelPending())) {
+          return stopped(value.sessionId).then(function () {
+            throw Error('Cancelled');
+          });
+        }
+        session = value.sessionId;
+        galleryUrl = value.galleryUrl;
+        return { sessionId: session, galleryUrl: galleryUrl };
+      });
+    }
+    function uploadSlot(seq, meta, buffer, cancelPending) {
+      function check() {
+        if (disposed || !session || (cancelPending && cancelPending()))
+          throw Error('Cancelled');
+      }
+      return Promise.resolve()
+        .then(function () {
+          check();
+          return rpc('wallpaperCacheStart', {
+            sessionId: session,
+            gallerySlot: {
+              seq: seq,
+              mediaType: meta.mediaType,
+              size: meta.size,
+              sha256: meta.sha256
+            }
+          });
+        })
+        .then(function () {
+          check();
+          var bytes = new Uint8Array(buffer),
+            offset = 0;
+          function chunk() {
+            check();
+            if (offset === bytes.length) return;
+            var end = Math.min(offset + 49152, bytes.length),
+              raw = '';
+            for (var i = offset; i < end; i++)
+              raw += String.fromCharCode(bytes[i]);
+            return rpc('wallpaperCacheWrite', {
+              sessionId: session,
+              quality: 'slot-' + seq,
+              offset: offset,
+              data: btoa(raw)
+            }).then(function (r) {
+              check();
+              if (r.nextOffset !== end)
+                throw Error('Invalid wallpaper cache offset');
+              offset = end;
+              return chunk();
+            });
+          }
+          return chunk();
+        })
+        .then(function () {
+          check();
+          return rpc('wallpaperCacheCommit', { sessionId: session, seq: seq });
+        });
+    }
+    function keepAlive() {
+      if (disposed || !session) return Promise.reject(Error('Closed'));
+      return rpc('wallpaperCacheKeepAlive', { sessionId: session });
+    }
+    function dispose() {
+      disposed = true;
+      var id = session;
+      session = null;
+      galleryUrl = '';
+      return stopped(id);
+    }
+    return Promise.resolve({
+      open: open,
+      uploadSlot: uploadSlot,
+      keepAlive: keepAlive,
+      dispose: dispose
+    });
+  }
   root.WallpaperMediaCache = {
     prepare: prepare,
+    prepareGallery: prepareGallery,
     prepareImage: function (image, bytes) {
       return prepare(
         {
