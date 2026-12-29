@@ -1439,3 +1439,95 @@ body.ribbon-editing #editHint {
 #homeSurface.ctv-remote-navigation #hideApp {
   transition: none !important;
 }
+
+#headerEyebrow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-left: 8px;
+}
+#headerEyebrow #greeting {
+  margin-left: 0;
+}
+#familyBadge {
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.78);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 560px;
+  pointer-events: none;
+}
+#familyBadge[hidden] {
+  display: none !important;
+}
+#greeting:not(:empty) + #familyBadge:not([hidden])::before {
+  content: '\00B7';
+  margin: 0 12px;
+  opacity: 0.55;
+}
+#homeSurface[data-layout='icon-grid'] #headerEyebrow,
+#homeSurface[data-layout='side-grid'] #headerEyebrow,
+#homeSurface[data-layout='channel-list'] #headerEyebrow,
+#homeSurface[data-layout='scenic-grid'] #headerEyebrow {
+  margin: 0 0 6px 2px;
+}
+#homeSurface[data-layout='icon-grid'] #greeting + #familyBadge::before,
+#homeSurface[data-layout='side-grid'] #greeting + #familyBadge::before,
+#homeSurface[data-layout='channel-list'] #greeting + #familyBadge::before,
+#homeSurface[data-layout='scenic-grid'] #greeting + #familyBadge::before {
+  content: none;
+  margin: 0;
+}
+#homeSurface[data-layout='icon-grid'] #familyBadge,
+#homeSurface[data-layout='channel-list'] #familyBadge {
+  font-size: 20px;
+  max-width: 420px;
+}
+#homeSurface[data-layout='side-grid'] #familyBadge {
+  font-size: 22px;
+  max-width: 352px;
+  margin-bottom: 4px;
+}
+#homeSurface[data-layout='scenic-grid'] #headerEyebrow {
+  margin: 0 0 28px 4px;
+}
+#homeSurface[data-layout='scenic-grid'] #familyBadge {
+  font-size: 24px;
+  margin-left: 0;
+  margin-bottom: 0;
+}
+.settings-family-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.settings-family-label > * {
+  margin: 0 12px 12px 0;
+}
+.settings-family-input {
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 24px;
+  line-height: 1.25;
+  color: #f5f7fa;
+  background: #2b3038;
+  border: 2px solid #555c68;
+  border-radius: 12px;
+  padding: 13px 18px;
+  min-width: 340px;
+  max-width: 100%;
+}
+.settings-family-input:focus {
+  outline: 3px solid #b8d3ff;
+  outline-offset: 3px;
+  border-color: #b8d3ff;
+}
+.settings-family-input:disabled {
+  opacity: 0.45;
+}

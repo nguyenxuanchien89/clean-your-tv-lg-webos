@@ -408,3 +408,176 @@ def upload(host, pin, envelope, cancel=None, progress=lambda message: None):
         raise ValueError('Could not transfer wallpaper. Check the TV receiving screen and your home network.') from None
     finally:
         connection.close()
+
+
+ALBUM_MAX_PHOTOS = 50
+
+
+def prepare_album_photo(path, crop_16_9=False, cancel=None, progress=lambda message: None):
+    """Prepare a lightweight JPEG-only screensaver album photo (no FFmpeg/MP4)."""
+    check_cancel(cancel)
+    progress('Preparing album photo…')
+    image = load_image(path)
+    if crop_16_9:
+        crop = crop_rect(image.width(), image.height())
+        image = image.copy(QRect(*crop))
+    if image.width() > 3840 or image.height() > 2160:
+        image = image.scaled(
+            3840,
+            2160,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+    for quality in (88, 80, 68, 52, 35):
+        check_cancel(cancel)
+        data = QByteArray()
+        stream = QBuffer(data)
+        stream.open(QIODevice.OpenModeFlag.WriteOnly)
+        if not image.save(stream, 'JPEG', quality):
+            raise ValueError('Image preparation failed.')
+        stream.close()
+        if data.size() <= IMAGE_LIMIT:
+            break
+    else:
+        raise ValueError('Wallpaper exceeds the TV size limit.')
+    check_cancel(cancel)
+    return dict(
+        schemaVersion=1,
+        kind='wallpaper',
+        source='cytv',
+        mediaKind='photo',
+        image=asset(bytes(data), 'image/jpeg', image.width(), image.height()),
+        variants=[],
+    )
+
+
+def upload_album(host, pin, paths, crop_16_9=False, cancel=None, progress=lambda message: None):
+    """Upload up to ALBUM_MAX_PHOTOS JPEG photos over a single multi-receive PIN session."""
+    host = destination(host, pin)
+    check_cancel(cancel)
+    paths = list(paths)
+    total = len(paths)
+    if not 1 <= total <= ALBUM_MAX_PHOTOS:
+        raise ValueError(f'Choose between 1 and {ALBUM_MAX_PHOTOS} JPG or PNG photos.')
+
+    def request_once(method, req_path, data=None, timeout=20):
+        deadline = time.monotonic() + timeout
+        connection = http.client.HTTPConnection(host, 8879, timeout=timeout)
+
+        def create_transport(address, _timeout, source_address):
+            return ReceiverSocket(connect_ipv4(address, deadline, cancel), deadline, cancel)
+
+        connection._create_connection = create_transport
+        try:
+            check_cancel(cancel)
+            connection.request(
+                method,
+                req_path,
+                body=data,
+                headers={
+                    'X-CYTV-PIN': pin,
+                    'Content-Type': 'application/json',
+                    'Connection': 'close',
+                },
+            )
+            response = connection.getresponse()
+            try:
+                reply = response.read(65537)
+            finally:
+                response.close()
+            check_cancel(cancel)
+            if time.monotonic() >= deadline:
+                raise ValueError('Transfer timed out.')
+            if len(reply) > 65536:
+                raise ValueError('Invalid TV response.')
+            return response.status, reply
+        finally:
+            connection.close()
+
+    def sleep_cancel(seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            check_cancel(cancel)
+            time.sleep(min(0.05, max(0.0, end - time.monotonic())))
+
+    progress('Checking TV album receiver…')
+    try:
+        status, reply = request_once('GET', '/v1/wallpaper-capabilities')
+    except (OSError, http.client.HTTPException):
+        check_cancel(cancel)
+        raise ValueError('Could not reach the TV receiver. Check the TV screen and your home network.') from None
+    if status != 200:
+        raise ValueError('Open Screensaver → Add photos on your TV and check the PIN.')
+    try:
+        capabilities = json.loads(reply)
+    except (ValueError, UnicodeError):
+        raise ValueError('Invalid TV response.') from None
+    if not isinstance(capabilities, dict) or type(capabilities.get('wallpaperProtocol')) is not int or capabilities['wallpaperProtocol'] != 1:
+        raise ValueError('Update Clean Your TV to receive personal wallpapers.')
+    if capabilities.get('multi') is not True:
+        raise ValueError('Open Screensaver → Add photos on your TV to send multiple photos.')
+
+    sent = 0
+    for index, photo_path in enumerate(paths):
+        check_cancel(cancel)
+        progress(f'Preparing photo {index + 1} / {total}…')
+        envelope = prepare_album_photo(photo_path, crop_16_9=crop_16_9, cancel=cancel)
+        body = json.dumps(envelope, separators=(',', ':')).encode('utf-8')
+        if len(body) > ENVELOPE_LIMIT:
+            raise ValueError('Wallpaper exceeds the TV size limit.')
+        ready_deadline = time.monotonic() + 15.0
+        if index > 0:
+            progress(f'Waiting for TV before photo {index + 1} / {total}…')
+            while True:
+                check_cancel(cancel)
+                try:
+                    cap_status, cap_reply = request_once('GET', '/v1/wallpaper-capabilities')
+                except (OSError, http.client.HTTPException):
+                    check_cancel(cancel)
+                    raise ValueError(
+                        f'Connection closed after {sent} / {total} photos. Check the TV receiving screen.'
+                    ) from None
+                if cap_status == 410 or cap_status != 200:
+                    raise ValueError(
+                        f'TV receiving session closed ({sent} / {total} sent).'
+                    )
+                try:
+                    cap = json.loads(cap_reply)
+                except (ValueError, UnicodeError):
+                    raise ValueError('Invalid TV response.') from None
+                if isinstance(cap, dict) and cap.get('ready') is True:
+                    break
+                if time.monotonic() >= ready_deadline:
+                    raise ValueError(
+                        f'TV stopped accepting photos ({sent} / {total} sent).'
+                    )
+                sleep_cancel(0.25)
+        progress(f'Sending photo {index + 1} / {total}…')
+        while True:
+            check_cancel(cancel)
+            try:
+                status, _ = request_once('POST', '/v1/wallpaper', body)
+            except (OSError, http.client.HTTPException):
+                check_cancel(cancel)
+                raise ValueError(
+                    f'Connection closed after {sent} / {total} photos. Check the TV receiving screen.'
+                ) from None
+            if status == 202:
+                sent += 1
+                break
+            if status == 409:
+                if time.monotonic() >= ready_deadline:
+                    raise ValueError(
+                        f'TV stopped accepting photos ({sent} / {total} sent).'
+                    )
+                sleep_cancel(0.25)
+                continue
+            if status == 410:
+                raise ValueError(
+                    f'TV receiving session closed ({sent} / {total} sent).'
+                )
+            raise ValueError(
+                f'The TV did not accept photo {index + 1} ({sent} / {total} sent).'
+            )
+    return {'sent': sent, 'total': total}
+

@@ -1,0 +1,46 @@
+name: Build macOS Apple Silicon (M1+) cytv.app
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/screensaver-photo-shuffle
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            cytv/build-requirements.txt
+            cytv/requirements.txt
+            scripts/build-requirements.txt
+      - run: python -m pip install -r cytv/build-requirements.txt
+      - name: Build TV payload and macOS Apple Silicon cytv.app
+        run: python scripts/build-cytv.py --desktop
+      - name: Upload cytv-macos-arm64-desktop ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          retention-days: 30
+          name: cytv-macos-arm64-desktop
+          path: dist/cytv-macos-*.zip
+          if-no-files-found: error

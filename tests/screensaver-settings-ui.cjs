@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const root = path.resolve(__dirname, '..');
@@ -593,7 +594,7 @@ const uiFile = path.join(root, 'launcher/screensaver-settings.js');
       );
       if (edition === 'noroot')
         await page.screenshot({
-          path: '/private/tmp/cytv-screensaver-media-settings.png'
+          path: path.join(os.tmpdir(), 'cytv-screensaver-media-settings.png')
         });
       await page.locator('#screensaverAmbientCard').click();
       assert.equal(await page.evaluate(() => backend.mode), 'ambient');
@@ -623,7 +624,10 @@ const uiFile = path.join(root, 'launcher/screensaver-settings.js');
         'late status cannot undo accepted configure'
       );
       await page.screenshot({
-        path: '/private/tmp/cytv-screensaver-settings-' + edition + '.png'
+        path: path.join(
+          os.tmpdir(),
+          'cytv-screensaver-settings-' + edition + '.png'
+        )
       });
       await page.locator('#screensaverPreview').click();
       assert.ok(

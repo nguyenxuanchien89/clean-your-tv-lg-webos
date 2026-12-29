@@ -241,3 +241,53 @@ test('the first request can wait for the loopback listener without launching aft
     controller.dispose();
   }
 });
+
+test('personal-album gallery.json passes slideIntervalMs to renderer content', () => {
+  let receive, params;
+  const galleryUrl =
+    'http://127.0.0.1:41234/' + 'a'.repeat(32) + '/gallery.json';
+  const controller = create({
+    generation: 11,
+    listen: (get, onMessage, done) => {
+      receive = onMessage;
+      done(null, { endpoint: 'http://127.0.0.1:1234/screensaver', close() {} });
+    },
+    setInterval: () => 1,
+    clearInterval() {},
+    launch(id, value, done) {
+      params = value;
+      done(true);
+    },
+    context: () => ({
+      ownerHealthy: true,
+      popupSupported: true,
+      previewEligible: true,
+      mode: 'photo',
+      assetId: 'personal-album',
+      personalMediaUrl: galleryUrl,
+      slideIntervalMs: 60000,
+      clockOverlay: true
+    })
+  });
+  controller.enable();
+  assert.equal(controller.preview(), true);
+  assert.deepEqual(
+    receive({
+      schema: 1,
+      ...params,
+      visible: true,
+      focused: true,
+      mediaState: 'loading'
+    }),
+    {
+      close: false,
+      content: {
+        mode: 'photo',
+        cacheUrl: galleryUrl,
+        slideIntervalMs: 60000,
+        clockOverlay: true
+      }
+    }
+  );
+  controller.dispose();
+});

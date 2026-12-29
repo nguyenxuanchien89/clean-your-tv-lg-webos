@@ -43,16 +43,21 @@
   }
 
   function personal(mode, id) {
-    return (mode === 'photo' || mode === 'video') && id === 'personal-' + mode;
+    return (
+      (mode === 'photo' &&
+        (id === 'personal-photo' || id === 'personal-album')) ||
+      (mode === 'video' && id === 'personal-video')
+    );
   }
 
   function personalMediaUrl(mode, url) {
     if (typeof url !== 'string') return false;
     var match =
-      /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/[a-f0-9]{32}\/(4k\.mp4|1080p\.mp4|photo\.(?:jpg|png))$/.exec(
+      /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/[a-f0-9]{32}\/(4k\.mp4|1080p\.mp4|photo\.(?:jpg|png)|gallery\.json)$/.exec(
         url
       );
     if (!match || match[0] !== url || Number(match[1]) > 65535) return false;
+    if (match[2] === 'gallery.json') return mode === 'photo';
     return mode === 'photo' || mode === 'video';
   }
 
@@ -97,6 +102,19 @@
       quality: qualities.indexOf(own('quality')) >= 0 ? own('quality') : 'auto',
       idleTimeoutMs: idle
     };
+    var slideRaw = own('slideIntervalMs');
+    var isAlbum = mode === 'photo' && asset === 'personal-album';
+    if (slideRaw !== undefined || isAlbum) {
+      var slide =
+        typeof slideRaw === 'number' && isFinite(slideRaw) ? slideRaw : 30000;
+      settings.slideIntervalMs = Math.max(
+        10000,
+        Math.min(900000, Math.round(slide))
+      );
+    }
+    var shuffleRaw = own('shuffle');
+    if (shuffleRaw !== undefined || isAlbum)
+      settings.shuffle = shuffleRaw !== false;
     var clock = clockPresentation(own('clock'));
     if (clock) settings.clock = clock;
     return settings;

@@ -2858,12 +2858,15 @@
       .then(start)
       .catch(function () {});
   }
+  if (window.HomeFamilyLabel) window.HomeFamilyLabel.render();
+
   window.HomeUIReady = (
     window.ThemeManager
       ? ThemeManager.start(presentHome)
       : Promise.resolve().then(presentHome)
   ).then(function () {
     window.RootLauncherRendered = true;
+    if (window.HomeFamilyLabel) window.HomeFamilyLabel.render();
     // Optional modules start independently after required presentation.
     if (window.HomeWeather)
       startOptional(function () {

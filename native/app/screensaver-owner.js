@@ -80,6 +80,8 @@ module.exports = function (options) {
         clockOverlay: state.clockOverlay,
         clock: state.clock,
         quality: state.quality,
+        slideIntervalMs: state.slideIntervalMs,
+        shuffle: state.shuffle,
         mode: state.mode,
         assetId: state.assetId,
         personalMediaUrl: personalMediaUrl
@@ -134,7 +136,9 @@ module.exports = function (options) {
             'scope',
             'clockOverlay',
             'clock',
-            'quality'
+            'quality',
+            'slideIntervalMs',
+            'shuffle'
           ].indexOf(key) >= 0
         );
       }) &&
@@ -144,6 +148,14 @@ module.exports = function (options) {
         typeof value.clockOverlay === 'boolean') &&
       (!Object.prototype.hasOwnProperty.call(value, 'quality') ||
         settings.qualities.indexOf(value.quality) >= 0) &&
+      (!Object.prototype.hasOwnProperty.call(value, 'slideIntervalMs') ||
+        (typeof value.slideIntervalMs === 'number' &&
+          isFinite(value.slideIntervalMs) &&
+          Math.floor(value.slideIntervalMs) === value.slideIntervalMs &&
+          value.slideIntervalMs >= 10000 &&
+          value.slideIntervalMs <= 900000)) &&
+      (!Object.prototype.hasOwnProperty.call(value, 'shuffle') ||
+        typeof value.shuffle === 'boolean') &&
       typeof value.enabled === 'boolean' &&
       (value.scope === 'cytv' || value.scope === 'global') &&
       ['ambient', 'clock', 'photo', 'video'].indexOf(value.mode) >= 0 &&

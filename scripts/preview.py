@@ -43,7 +43,7 @@ THEME_CARD_FILES = {'theme-cards/' + path.name for path in (ROOT / 'preview/them
 
 
 ROOT_LAUNCHER_FILES.update(['appinfo.json'] + THEME_FILES)
-SCREENSAVER_FILES = {'screensaver-config.js', 'screensaver-idle.js', 'screensaver-personal.js',
+SCREENSAVER_FILES = {'screensaver-config.js', 'screensaver-idle.js', 'screensaver-album.js', 'screensaver-personal.js',
                      'screensaver-settings.js', 'screensaver-settings.css'}
 LAUNCHER_FILES.update(SCREENSAVER_FILES)
 ROOT_LAUNCHER_FILES.update(SCREENSAVER_FILES)

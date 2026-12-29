@@ -307,3 +307,40 @@ test('No-root global mode keeps the owner armed outside Home without accepting H
   f.owner.foreground(null);
   assert.equal(f.context().globalEligible, false);
 });
+
+test('No-root accepts personal-album, slideIntervalMs, shuffle and gallery.json while staying compatible with legacy settings', async () => {
+  const galleryUrl =
+    'http://127.0.0.1:41234/' + 'a'.repeat(32) + '/gallery.json';
+  const f = fixture({ loadSettings: () => config });
+  f.owner.installed(['com.cleanyourtv.screensaver']);
+  f.owner.foreground('com.gathin.tvhome');
+  assert.equal(
+    f.owner.handle('screensaverConfigure', {
+      ...config,
+      mode: 'photo',
+      assetId: 'personal-album',
+      slideIntervalMs: 60000,
+      shuffle: false
+    }).returnValue,
+    true
+  );
+  assert.equal(f.context().slideIntervalMs, 60000);
+  assert.equal(f.context().shuffle, false);
+  assert.equal(
+    (await f.owner.handle('screensaverPreview', { mediaUrl: galleryUrl }))
+      .started,
+    true
+  );
+  assert.equal(f.context().personalMediaUrl, galleryUrl);
+  for (const bad of [
+    { ...config, slideIntervalMs: 5000 },
+    { ...config, slideIntervalMs: 900001 },
+    { ...config, slideIntervalMs: '30000' },
+    { ...config, shuffle: 'true' }
+  ]) {
+    assert.equal(
+      f.owner.handle('screensaverConfigure', bad).returnValue,
+      false
+    );
+  }
+});

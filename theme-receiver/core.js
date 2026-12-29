@@ -369,6 +369,8 @@ exports.create = function (options) {
           reply(200, {
             wallpaperProtocol: 1,
             mediaKind: true,
+            multi: s.multi === true,
+            ready: s.state === 'waiting',
             videoCacheStorage: storage
           });
         });
@@ -426,12 +428,14 @@ exports.create = function (options) {
       s.buffer = buffer;
       s.state = 'received';
       active = false;
-      res.on('finish', function () {
-        closeListener(s);
-        s.sockets.slice().forEach(function (other) {
-          if (other !== socket) other.destroy();
+      if (!s.multi) {
+        res.on('finish', function () {
+          closeListener(s);
+          s.sockets.slice().forEach(function (other) {
+            if (other !== socket) other.destroy();
+          });
         });
-      });
+      }
       reply(202);
     });
   }
@@ -439,9 +443,12 @@ exports.create = function (options) {
     start: function (request) {
       if (
         request &&
-        request.kind !== undefined &&
-        request.kind !== 'wallpaper' &&
-        request.kind !== 'theme'
+        ((request.kind !== undefined &&
+          request.kind !== 'wallpaper' &&
+          request.kind !== 'theme') ||
+          (request.multi !== undefined &&
+            (typeof request.multi !== 'boolean' ||
+              (request.multi && request.kind !== 'wallpaper'))))
       )
         return Promise.reject(error('invalid-request'));
       if (session || starting) return Promise.reject(error('receiver-busy'));
@@ -454,6 +461,7 @@ exports.create = function (options) {
             (crypto.randomBytes(4).readUInt32BE(0) % 1000000)
           ).slice(-6),
           kind: request && request.kind === 'wallpaper' ? 'wallpaper' : 'theme',
+          multi: !!(request && request.multi === true),
           addresses: addresses(),
           wrong: 0,
           state: 'waiting',
@@ -501,13 +509,25 @@ exports.create = function (options) {
           if (s.kind === 'wallpaper') {
             response.kind = 'wallpaper';
             response.wallpaperProtocol = 1;
+            if (s.multi) response.multi = true;
           }
           resolve(response);
         });
       });
     },
-    status: function (id) {
+    status: function (id, options) {
       var s = current(id);
+      if (options && options.next === true) {
+        if (!s.multi || s.state !== 'received') throw error('invalid-request');
+        s.buffer = null;
+        s.state = 'waiting';
+        s.expiresAt = Date.now() + ttl;
+        clearTimeout(s.timer);
+        s.timer = setTimeout(function () {
+          dispose(s);
+        }, ttl);
+        return { state: 'waiting', size: 0, expiresAt: s.expiresAt };
+      }
       return { state: s.state, size: s.buffer ? s.buffer.length : 0 };
     },
     read: function (id, offset) {

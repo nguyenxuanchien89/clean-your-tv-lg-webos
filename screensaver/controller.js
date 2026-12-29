@@ -194,6 +194,13 @@ function create(options) {
                 mode: 'ambient',
                 clockOverlay: preference.clockOverlay === true
               };
+    if (personal && /\/gallery\.json$/.test(preference.personalMediaUrl)) {
+      var slide = preference.slideIntervalMs;
+      content.slideIntervalMs =
+        typeof slide === 'number' && isFinite(slide)
+          ? Math.max(10000, Math.min(900000, Math.round(slide)))
+          : 30000;
+    }
     var clock = settings.clockPresentation(preference.clock);
     if (clock) content.clock = clock;
     return { close: false, content: content };

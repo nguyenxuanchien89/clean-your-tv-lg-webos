@@ -23,10 +23,10 @@ module.exports = function (service, options) {
     personal = null,
     releaseHold = null;
   function personalSelected() {
-    return (
-      (state.mode === 'photo' || state.mode === 'video') &&
-      state.assetId === 'personal-' + state.mode
-    );
+    return typeof settings.personal === 'function'
+      ? settings.personal(state.mode, state.assetId)
+      : (state.mode === 'photo' || state.mode === 'video') &&
+          state.assetId === 'personal-' + state.mode;
   }
   function personalUrl() {
     var value = owner();
@@ -129,6 +129,8 @@ module.exports = function (service, options) {
         clockOverlay: state.clockOverlay,
         clock: state.clock,
         quality: state.quality,
+        slideIntervalMs: state.slideIntervalMs,
+        shuffle: state.shuffle,
         mode: state.mode,
         assetId: state.assetId,
         personalMediaUrl: personalUrl()

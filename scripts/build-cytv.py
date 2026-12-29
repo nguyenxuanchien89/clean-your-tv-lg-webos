@@ -40,7 +40,7 @@ def tracked_files(prefix):
                 'native/service': ['native/service/app-inventory.js']}
     if prefix == 'launcher':
         required[prefix] += ['launcher/' + name for name in THEME_FILES]
-        required[prefix] += ['launcher/screensaver-' + name for name in ('idle.js', 'personal.js', 'settings.js', 'settings.css')]
+        required[prefix] += ['launcher/screensaver-' + name for name in ('album.js', 'idle.js', 'personal.js', 'settings.js', 'settings.css')]
     if prefix == 'native/app':
         required[prefix] += ['native/app/screensaver-' + name + '.js' for name in ('controller', 'lg', 'owner')]
     for name in sorted(set(result.stdout.splitlines()) | set(required.get(prefix, []))):

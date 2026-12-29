@@ -79,7 +79,10 @@ function fixture(whenReady = () => Promise.resolve(true)) {
     settings: {
       ...settings,
       personalMediaUrl: (mode, url) =>
-        (mode === 'photo' && url === personalPhoto) ||
+        (mode === 'photo' &&
+          (url === personalPhoto ||
+            url ===
+              'http://127.0.0.1:38123/' + 'a'.repeat(32) + '/gallery.json')) ||
         (mode === 'video' && url === personalVideo)
     },
     createAdapter(options) {
@@ -635,6 +638,31 @@ function fixture(whenReady = () => Promise.resolve(true)) {
       '',
       'failed snapshot clears capability'
     );
+    f.api.dispose();
+  }
+  {
+    const galleryUrl =
+      'http://127.0.0.1:38123/' + 'a'.repeat(32) + '/gallery.json';
+    const f = fixture();
+    await f.request('screensaverConfigure', {
+      enabled: true,
+      mode: 'photo',
+      assetId: 'personal-album',
+      slideIntervalMs: 60000,
+      shuffle: false
+    });
+    assert.equal(f.options().context().slideIntervalMs, 60000);
+    assert.equal(f.options().context().shuffle, false);
+    assert.equal(
+      f.options().context().globalTriggerVerified,
+      false,
+      'personal album stays local to CYTV Home'
+    );
+    assert.equal(
+      (await f.request('screensaverPreview', { mediaUrl: galleryUrl })).started,
+      true
+    );
+    assert.equal(f.options().context().personalMediaUrl, galleryUrl);
     f.api.dispose();
   }
   console.log(
