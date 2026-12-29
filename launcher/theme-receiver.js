@@ -101,12 +101,11 @@
         (+p[0] === 172 && +p[1] >= 16 && +p[1] <= 31))
     );
   }
-  function start(signal, kind) {
-    return rpc(
-      'themeReceiverStart',
-      kind === 'wallpaper' ? { kind: 'wallpaper' } : {},
-      signal
-    ).then(function (s) {
+  function start(signal, kind, options) {
+    var payload = kind === 'wallpaper' ? { kind: 'wallpaper' } : {};
+    if (kind === 'wallpaper' && options && options.multi === true)
+      payload.multi = true;
+    return rpc('themeReceiverStart', payload, signal).then(function (s) {
       if (
         kind === 'wallpaper' &&
         (s.kind !== 'wallpaper' || s.wallpaperProtocol !== 1)
@@ -150,12 +149,23 @@
       }
     );
   }
+  function next(id, signal) {
+    return rpc(
+      'themeReceiverStatus',
+      { sessionId: id, next: true },
+      signal
+    ).then(function (s) {
+      if (s.state !== 'waiting')
+        throw Error('Theme receiver session expired. Try again.');
+      return s;
+    });
+  }
   function read(id, size, signal) {
     if (!Number.isInteger(size) || size <= 0 || size > limit)
       return Promise.reject(Error('Invalid received theme size'));
     var bytes = new Uint8Array(size),
       offset = 0;
-    function next() {
+    function nextChunk() {
       if (signal && signal.cancelled) throw Error('Cancelled');
       return rpc(
         'themeReceiverRead',
@@ -184,12 +194,18 @@
         for (var i = 0; i < raw.length; i++)
           bytes[offset + i] = raw.charCodeAt(i);
         offset = end;
-        if (!part.done) return next();
+        if (!part.done) return nextChunk();
         if (signal && signal.cancelled) throw Error('Cancelled');
         return JSON.parse(root.ThemeData.decode(bytes));
       });
     }
-    return Promise.resolve().then(next);
+    return Promise.resolve().then(nextChunk);
   }
-  root.ThemeReceiver = { start: start, status: status, read: read, stop: stop };
+  root.ThemeReceiver = {
+    start: start,
+    status: status,
+    next: next,
+    read: read,
+    stop: stop
+  };
 })(this);

@@ -102,7 +102,11 @@ function register(service, options) {
       try {
         result = receiver[operation](
           operation === 'start' ? payload : payload.sessionId,
-          payload.offset
+          operation === 'status'
+            ? payload.next === true
+              ? { next: true }
+              : undefined
+            : payload.offset
         );
       } catch (e) {
         fail(texts[e.code] ? e.code : 'invalid-request');
