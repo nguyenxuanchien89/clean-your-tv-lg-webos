@@ -520,9 +520,11 @@ def _screensaver_require_idle():
 def screensaver_validate(value):
     defaults = set(_SCREENSAVER_DEFAULTS)
     if (not isinstance(value, dict)
-            or not defaults - {'clockOverlay', 'quality'} <= set(value) <= defaults | {'clock'}
+            or not defaults - {'clockOverlay', 'quality'} <= set(value) <= defaults | {'clock', 'slideIntervalMs', 'shuffle'}
             or value.get('quality', 'auto') not in ('auto', '4k', '1080p', 'image')
             or type(value.get('clockOverlay', True)) is not bool
+            or ('slideIntervalMs' in value and (type(value['slideIntervalMs']) is not int or not 10000 <= value['slideIntervalMs'] <= 900000))
+            or ('shuffle' in value and type(value['shuffle']) is not bool)
             or type(value['enabled']) is not bool or value['scope'] not in ('cytv', 'global')
             or value['mode'] not in ('ambient', 'clock', 'photo', 'video')
             or not isinstance(value['assetId'], str)

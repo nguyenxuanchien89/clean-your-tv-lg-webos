@@ -204,6 +204,34 @@ assert.equal(
   true,
   'browser uses the same settings contract'
 );
+assert.equal(settings.personal('photo', 'personal-album'), true);
+assert.equal(settings.personal('video', 'personal-album'), false);
+assert.equal(
+  settings.personalMediaUrl('photo', cacheRoot + 'gallery.json'),
+  true
+);
+assert.equal(
+  settings.personalMediaUrl('video', cacheRoot + 'gallery.json'),
+  false
+);
+const albumNorm = settings.normalize({
+  enabled: true,
+  scope: 'global',
+  mode: 'photo',
+  assetId: 'personal-album'
+});
+assert.equal(albumNorm.scope, 'cytv');
+assert.equal(albumNorm.slideIntervalMs, 30000);
+assert.equal(albumNorm.shuffle, true);
+assert.equal(
+  settings.normalize({ slideIntervalMs: 5000 }).slideIntervalMs,
+  10000
+);
+assert.equal(
+  settings.normalize({ slideIntervalMs: 1200000 }).slideIntervalMs,
+  900000
+);
+assert.equal(settings.normalize({ shuffle: false }).shuffle, false);
 console.log(
   'screensaver settings: normalization, explicit eligibility, intent retention and browser ES5 checks passed'
 );

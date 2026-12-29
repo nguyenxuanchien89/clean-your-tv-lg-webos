@@ -140,6 +140,55 @@ if ((fs.statSync(dir).mode & 0o7777) !== 0o2770) {
       JSON.parse(JSON.stringify((await pending).state)),
       settings
     );
+    for (const invalid of [
+      { ...settings, slideIntervalMs: 5000 },
+      { ...settings, slideIntervalMs: 900001 },
+      { ...settings, slideIntervalMs: '30000' },
+      { ...settings, shuffle: 'true' }
+    ]) {
+      assert.equal(
+        (await send('screensaverConfigure', invalid)).returnValue,
+        false
+      );
+    }
+    const albumSettings = {
+      ...settings,
+      mode: 'photo',
+      assetId: 'personal-album',
+      slideIntervalMs: 60000,
+      shuffle: false
+    };
+    pending = send('screensaverConfigure', albumSettings);
+    req = JSON.parse(
+      fs.readFileSync(path.join(dir, 'home-request.json'), 'utf8')
+    );
+    assert.deepEqual(req.settings, albumSettings);
+    storage.atomicRecord(
+      dir,
+      'home-response',
+      JSON.stringify({
+        id: req.id,
+        returnValue: true,
+        available: true,
+        state: albumSettings
+      })
+    );
+    queue.shift()();
+    assert.equal((await pending).returnValue, true);
+    const galleryUrl =
+      'http://127.0.0.1:41234/' + 'a'.repeat(32) + '/gallery.json';
+    pending = send('screensaverPreview', { mediaUrl: galleryUrl });
+    req = JSON.parse(
+      fs.readFileSync(path.join(dir, 'home-request.json'), 'utf8')
+    );
+    assert.equal(req.mediaUrl, galleryUrl);
+    storage.atomicRecord(
+      dir,
+      'home-response',
+      JSON.stringify({ id: req.id, returnValue: true, started: true })
+    );
+    queue.shift()();
+    assert.equal((await pending).started, true);
     const input = create(fs, dir, {
       inputs: true,
       now: () => now,

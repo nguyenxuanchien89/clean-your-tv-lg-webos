@@ -17,8 +17,8 @@ function validScreensaver(method, payload, object) {
       (keys.length === 1 &&
         keys[0] === 'mediaUrl' &&
         typeof payload.mediaUrl === 'string' &&
-        payload.mediaUrl.length <= 96 &&
-        /^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/[a-f0-9]{32}\/(?:4k\.mp4|1080p\.mp4|photo\.(?:jpg|png))$/.test(
+        payload.mediaUrl.length <= 104 &&
+        /^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/[a-f0-9]{32}\/(?:4k\.mp4|1080p\.mp4|photo\.(?:jpg|png)|gallery\.json)$/.test(
           payload.mediaUrl
         ))
     );
@@ -36,12 +36,21 @@ function validScreensaver(method, payload, object) {
           'scope',
           'clockOverlay',
           'clock',
-          'quality'
+          'quality',
+          'slideIntervalMs',
+          'shuffle'
         ].indexOf(key) >= 0
       );
     }) &&
     (!Object.prototype.hasOwnProperty.call(payload, 'quality') ||
       ['auto', '4k', '1080p', 'image'].indexOf(payload.quality) >= 0) &&
+    (!Object.prototype.hasOwnProperty.call(payload, 'slideIntervalMs') ||
+      (typeof payload.slideIntervalMs === 'number' &&
+        Math.floor(payload.slideIntervalMs) === payload.slideIntervalMs &&
+        payload.slideIntervalMs >= 10000 &&
+        payload.slideIntervalMs <= 900000)) &&
+    (!Object.prototype.hasOwnProperty.call(payload, 'shuffle') ||
+      typeof payload.shuffle === 'boolean') &&
     (!Object.prototype.hasOwnProperty.call(payload, 'clock') ||
       (payload.clock &&
         typeof payload.clock === 'object' &&

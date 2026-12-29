@@ -131,4 +131,25 @@ class ScreensaverRuntimeTests(unittest.TestCase):
         with patch.object(sys,'stdin',SimpleNamespace(buffer=io.BytesIO(b'x'*4097))):
             with self.assertRaises(ValueError):cli.execute('screensaver','configure')
 
+    def test_album_slideshow_settings_and_legacy_compatibility(self):
+        legacy = {'enabled': True, 'scope': 'cytv', 'mode': 'photo', 'assetId': 'personal-photo', 'idleTimeoutMs': 60000}
+        (self.root / 'screensaver-settings.json').write_text(json.dumps(legacy))
+        (self.root / 'screensaver-settings.json').chmod(0o600)
+        loaded = s.screensaver_settings()
+        self.assertEqual(loaded['assetId'], 'personal-photo')
+        album = dict(legacy, assetId='personal-album', slideIntervalMs=60000, shuffle=False)
+        saved = s.screensaver_configure(album)
+        self.assertEqual(saved['slideIntervalMs'], 60000)
+        self.assertIs(saved['shuffle'], False)
+        self.assertEqual(s.screensaver_status()['state']['slideIntervalMs'], 60000)
+        for bad in (
+            dict(album, slideIntervalMs=5000),
+            dict(album, slideIntervalMs=900001),
+            dict(album, slideIntervalMs=True),
+            dict(album, slideIntervalMs='30000'),
+            dict(album, shuffle='false'),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                s.screensaver_configure(bad)
+
 if __name__=='__main__':unittest.main()
