@@ -66,8 +66,8 @@ class WallpaperAlbumTests(unittest.TestCase):
             self.assertEqual(cropped['image']['width'] * 9, cropped['image']['height'] * 16)
             self.assertEqual(cropped['variants'], [])
 
-    def test_upload_album_sends_batch_over_single_pin_and_waits_on_409(self):
-        state = {'received': [], 'conflict_left': 1, 'ready': True}
+    def test_upload_album_sends_batch_over_single_pin_and_waits_on_ready(self):
+        state = {'received': [], 'ready': True, 'polls_while_busy': 0, 'premature_posts': 0}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -79,11 +79,16 @@ class WallpaperAlbumTests(unittest.TestCase):
                     self.end_headers()
                     return
                 if self.path == '/v1/wallpaper-capabilities':
+                    is_ready = state['ready']
+                    if not is_ready:
+                        state['polls_while_busy'] += 1
+                        if state['polls_while_busy'] >= 2:
+                            state['ready'] = True
                     body = json.dumps({
                         'wallpaperProtocol': 1,
                         'mediaKind': True,
                         'multi': True,
-                        'ready': state['ready'],
+                        'ready': is_ready,
                     }).encode()
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/json')
@@ -98,16 +103,18 @@ class WallpaperAlbumTests(unittest.TestCase):
                     self.send_response(403)
                     self.end_headers()
                     return
-                size = int(self.headers['Content-Length'])
-                payload = json.loads(self.rfile.read(size))
-                if len(state['received']) == 1 and state['conflict_left'] > 0:
-                    state['conflict_left'] -= 1
-                    state['ready'] = True
+                if not state['ready']:
+                    state['premature_posts'] += 1
                     self.send_response(409)
                     self.end_headers()
                     self.wfile.write(b'{"error":"busy"}')
                     return
+                size = int(self.headers['Content-Length'])
+                payload = json.loads(self.rfile.read(size))
                 state['received'].append(payload)
+                # Simulate TV becoming busy storing photo #1 before ThemeReceiver.next()
+                if len(state['received']) == 1:
+                    state['ready'] = False
                 self.send_response(202)
                 self.end_headers()
                 self.wfile.write(b'{"received":true}')
@@ -131,6 +138,8 @@ class WallpaperAlbumTests(unittest.TestCase):
                     result = w.upload_album('192.168.1.50', '654321', paths)
                 self.assertEqual(result, {'sent': 3, 'total': 3})
                 self.assertEqual(len(state['received']), 3)
+                self.assertGreaterEqual(state['polls_while_busy'], 2)
+                self.assertEqual(state['premature_posts'], 0, 'must poll ready before POSTing next photo')
                 for env in state['received']:
                     self.assertEqual(env['mediaKind'], 'photo')
                     self.assertEqual(env['variants'], [])

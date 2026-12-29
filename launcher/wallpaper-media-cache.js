@@ -18,11 +18,13 @@
         timer = setTimeout(function () {
           finish(Error('Wallpaper cache timed out'));
         }, 10000);
+      var isNewSession =
+        method === 'wallpaperCacheStart' && !(payload && payload.gallerySlot);
       function finish(error, value) {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        if (bridge && !(error && method === 'wallpaperCacheStart'))
+        if (bridge && !(error && isNewSession))
           try {
             bridge.cancel();
           } catch (_) {}
@@ -40,11 +42,7 @@
             return;
           }
           if (done) {
-            if (
-              method === 'wallpaperCacheStart' &&
-              value &&
-              typeof value.sessionId === 'string'
-            )
+            if (isNewSession && value && typeof value.sessionId === 'string')
               rpc('wallpaperCacheStop', { sessionId: value.sessionId }).catch(
                 function () {}
               );

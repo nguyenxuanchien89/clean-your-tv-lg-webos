@@ -57,6 +57,7 @@
   var albumCardId = '';
   var albumPreviewUrls = [];
   var albumListEpoch = 0;
+  var albumManageOpen = false;
   var clockPreferencesReady = false;
   var clockSyncQueued = false;
   var delays = [30000, 60000, 300000, 900000, 1800000];
@@ -274,6 +275,15 @@
     if (albumCardUrl) root.URL.revokeObjectURL(albumCardUrl);
     albumCardUrl = '';
     albumCardId = '';
+    if (host && root.HomeWallpaperPanel) {
+      var card = host.querySelector('#screensaverPersonal-album');
+      if (card)
+        root.HomeWallpaperPanel.mediaCard(
+          card,
+          t('Photo shuffle') + (albumCount() ? ' · ' + albumCount() : ''),
+          'photo'
+        );
+    }
   }
   function clearAlbumPreviewUrls() {
     albumListEpoch++;
@@ -443,8 +453,61 @@
       choice.setAttribute('aria-pressed', String(state.quality === quality));
     });
   }
+  function shrinkThumbnail(url, img, isLive) {
+    var loader = new root.Image();
+    loader.onload = function () {
+      loader.onload = loader.onerror = null;
+      if (!isLive()) {
+        try {
+          root.URL.revokeObjectURL(url);
+        } catch (_) {}
+        return;
+      }
+      var drawn = false;
+      try {
+        if (loader.naturalWidth && loader.naturalHeight) {
+          var canvas = doc.createElement('canvas');
+          canvas.width = 192;
+          canvas.height = 108;
+          var ctx = canvas.getContext('2d');
+          if (ctx) {
+            var scale = Math.max(
+              192 / loader.naturalWidth,
+              108 / loader.naturalHeight
+            );
+            var w = loader.naturalWidth * scale;
+            var h = loader.naturalHeight * scale;
+            ctx.drawImage(loader, (192 - w) / 2, (108 - h) / 2, w, h);
+            img.src = canvas.toDataURL('image/jpeg', 0.72);
+            drawn = true;
+          }
+        }
+      } catch (_) {}
+      if (drawn) {
+        try {
+          root.URL.revokeObjectURL(url);
+        } catch (_) {}
+      } else {
+        albumPreviewUrls.push(url);
+        img.src = url;
+      }
+    };
+    loader.onerror = function () {
+      loader.onload = loader.onerror = null;
+      if (!isLive()) {
+        try {
+          root.URL.revokeObjectURL(url);
+        } catch (_) {}
+        return;
+      }
+      albumPreviewUrls.push(url);
+      img.src = url;
+    };
+    loader.src = url;
+  }
   function refreshAlbumList() {
-    if (!host || !settingsActive || !root.ScreensaverPersonal) return;
+    if (!host || !settingsActive || !root.ScreensaverPersonal || receiverMulti)
+      return;
     var listEl = host.querySelector('#screensaverAlbumList');
     if (!listEl) return;
     clearAlbumPreviewUrls();
@@ -484,6 +547,7 @@
             );
           }
         }
+        if (!albumManageOpen) return;
         items.forEach(function (item) {
           var row = doc.createElement('div');
           row.className = 'screensaver-album-item';
@@ -511,12 +575,21 @@
             root.ScreensaverPersonal.previewAlbum(item.id).then(
               function (pv) {
                 if (!pv || !pv.url) return;
-                if (epoch !== albumListEpoch || !settingsActive) {
+                if (
+                  epoch !== albumListEpoch ||
+                  !settingsActive ||
+                  !albumManageOpen
+                ) {
                   root.URL.revokeObjectURL(pv.url);
                   return;
                 }
-                albumPreviewUrls.push(pv.url);
-                img.src = pv.url;
+                shrinkThumbnail(pv.url, img, function () {
+                  return (
+                    epoch === albumListEpoch &&
+                    settingsActive &&
+                    albumManageOpen
+                  );
+                });
               },
               function () {}
             );
@@ -744,9 +817,16 @@
         shuffleBtn.disabled = !editable;
       }
     }
+    var albumManageToggle = host.querySelector('#screensaverAlbumManageToggle');
+    if (albumManageToggle) {
+      if (albumTotal <= 0) albumManageOpen = false;
+      albumManageToggle.hidden = albumTotal <= 0;
+      albumManageToggle.disabled = !editable || albumTotal <= 0;
+      albumManageToggle.setAttribute('aria-expanded', String(albumManageOpen));
+    }
     var albumManage = host.querySelector('#screensaverAlbumManage');
     if (albumManage) {
-      albumManage.hidden = albumTotal <= 0;
+      albumManage.hidden = albumTotal <= 0 || !albumManageOpen;
       var clearBtn = host.querySelector('#screensaverAlbumClear');
       if (clearBtn) clearBtn.disabled = !editable || albumTotal <= 0;
       var removeBtns = albumManage.querySelectorAll(
@@ -1562,8 +1642,14 @@
                 receiverImported++;
                 updateCount();
                 return root.ThemeReceiver.next(receiver.sessionId, signal).then(
-                  function () {
-                    if (!live()) return;
+                  function (nextReply) {
+                    if (!live() || !receiver) return;
+                    if (
+                      nextReply &&
+                      typeof nextReply.expiresAt === 'number' &&
+                      nextReply.expiresAt > receiver.expiresAt
+                    )
+                      receiver.expiresAt = nextReply.expiresAt;
                     receiverTimer = root.setTimeout(poll, 200);
                   }
                 );
@@ -1814,13 +1900,29 @@
         configure({ mode: 'photo', assetId: 'personal-album' });
     };
 
+    var albumManageToggle = button(
+      saved,
+      'screensaverAlbumManageToggle',
+      'Manage album'
+    );
+    albumManageToggle.hidden = true;
+    albumManageToggle.setAttribute('aria-expanded', 'false');
+    albumManageToggle.onclick = function () {
+      if (!canEdit() || albumCount() <= 0) return;
+      albumManageOpen = !albumManageOpen;
+      render();
+      if (albumManageOpen) refreshAlbumList();
+      else {
+        clearAlbumPreviewUrls();
+        var listNode = host && host.querySelector('#screensaverAlbumList');
+        if (listNode) listNode.textContent = '';
+      }
+    };
+
     var albumManage = doc.createElement('div');
     albumManage.id = 'screensaverAlbumManage';
     albumManage.className = 'screensaver-album-manage';
     albumManage.hidden = true;
-    var albumManageLabel = doc.createElement('p');
-    albumManageLabel.textContent = t('Manage album');
-    albumManage.appendChild(albumManageLabel);
     var albumList = doc.createElement('div');
     albumList.id = 'screensaverAlbumList';
     albumList.className = 'screensaver-album-list';
@@ -1834,6 +1936,7 @@
       if (!canEdit() || !root.ScreensaverPersonal) return;
       root.ScreensaverPersonal.clearAlbum().then(
         function () {
+          albumManageOpen = false;
           if (isAlbumSelected()) configure({ mode: 'ambient', assetId: '' });
           refreshMedia();
         },
@@ -1895,7 +1998,7 @@
           mode: 'photo',
           assetId: 'personal-album'
         });
-        render();
+        refreshMedia();
       } else status('');
     };
     button(
@@ -1903,8 +2006,10 @@
       'screensaverReceiverCancel',
       'Cancel import'
     ).onclick = function () {
+      var hadMulti = receiverMulti && receiverImported > 0;
       stopReceiver();
       status('');
+      if (hadMulti) refreshMedia();
     };
     connection.appendChild(receiverActions);
     imports.appendChild(connection);
@@ -2020,9 +2125,14 @@
         if (statusRetry !== null) root.clearTimeout(statusRetry);
         statusRetry = null;
         helperStarting = false;
+        albumManageOpen = false;
         clearMediaPreview();
         clearAlbumCardUrl();
         clearAlbumPreviewUrls();
+        if (host) {
+          var listEl = host.querySelector('#screensaverAlbumList');
+          if (listEl) listEl.textContent = '';
+        }
         if (clearGalleryFocus) clearGalleryFocus();
         if (host && root.HomeWallpaperPanel) {
           root.HomeWallpaperPanel.releaseCard(

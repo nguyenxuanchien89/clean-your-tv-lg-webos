@@ -525,8 +525,34 @@ def upload_album(host, pin, paths, crop_16_9=False, cancel=None, progress=lambda
         body = json.dumps(envelope, separators=(',', ':')).encode('utf-8')
         if len(body) > ENVELOPE_LIMIT:
             raise ValueError('Wallpaper exceeds the TV size limit.')
-        progress(f'Sending photo {index + 1} / {total}…')
         ready_deadline = time.monotonic() + 15.0
+        if index > 0:
+            progress(f'Waiting for TV before photo {index + 1} / {total}…')
+            while True:
+                check_cancel(cancel)
+                try:
+                    cap_status, cap_reply = request_once('GET', '/v1/wallpaper-capabilities')
+                except (OSError, http.client.HTTPException):
+                    check_cancel(cancel)
+                    raise ValueError(
+                        f'Connection closed after {sent} / {total} photos. Check the TV receiving screen.'
+                    ) from None
+                if cap_status == 410 or cap_status != 200:
+                    raise ValueError(
+                        f'TV receiving session closed ({sent} / {total} sent).'
+                    )
+                try:
+                    cap = json.loads(cap_reply)
+                except (ValueError, UnicodeError):
+                    raise ValueError('Invalid TV response.') from None
+                if isinstance(cap, dict) and cap.get('ready') is True:
+                    break
+                if time.monotonic() >= ready_deadline:
+                    raise ValueError(
+                        f'TV stopped accepting photos ({sent} / {total} sent).'
+                    )
+                sleep_cancel(0.25)
+        progress(f'Sending photo {index + 1} / {total}…')
         while True:
             check_cancel(cancel)
             try:

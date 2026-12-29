@@ -391,7 +391,7 @@ exports.create = function (options) {
   }
   function prepareGallerySlot(p) {
     var s = current(p);
-    if (!s.gallery || s.pendingSlot) throw error('busy');
+    if (!s.gallery || s.preparingSlot) throw error('busy');
     var slot = p.gallerySlot;
     if (
       !slot ||
@@ -407,6 +407,12 @@ exports.create = function (options) {
       !/^[a-f0-9]{64}$/.test(slot.sha256)
     )
       throw error('invalid variant');
+    if (s.pendingSlot) {
+      try {
+        fs.unlinkSync(path.join(s.dir, s.pendingSlot.filename));
+      } catch (_) {}
+      s.pendingSlot = null;
+    }
     // Evict oldest eligible slot so committed files stay <= maxSlots (5)
     // while never evicting lastServedSeq or the newest committed slot.
     while (s.items.length >= s.maxSlots) {
@@ -435,6 +441,7 @@ exports.create = function (options) {
     )
       throw error('busy');
     reserved += slot.size;
+    s.preparingSlot = true;
     return exports
       .space(
         active.pending + reserved + 1048576,
@@ -443,6 +450,7 @@ exports.create = function (options) {
       .then(
         function (storage) {
           reserved -= slot.size;
+          s.preparingSlot = false;
           if (s.dead || sessions[s.id] !== s) throw error('expired');
           if (storage.shortfall > 0) {
             var full = error('storage full');
@@ -469,6 +477,7 @@ exports.create = function (options) {
         },
         function (e) {
           reserved -= slot.size;
+          s.preparingSlot = false;
           throw e;
         }
       );

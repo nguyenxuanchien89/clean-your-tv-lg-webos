@@ -26,6 +26,72 @@
     if (pair && source === 'Advanced') return pair[1];
     return root.HomeI18n ? HomeI18n.t(source) : source;
   }
+  if (root.HomeI18n && root.HomeI18n.add)
+    root.HomeI18n.add({
+      ru: {
+        'Home label': 'Подпись на главном экране',
+        'Show Home label': 'Показывать подпись'
+      },
+      vi: {
+        'Home label': 'Nhãn màn hình chính',
+        'Show Home label': 'Hiện nhãn màn hình chính'
+      }
+    });
+  if (!root.HomeFamilyLabel) {
+    var familyKey = 'tvhome.familyLabel.v1';
+    var familyDefault = 'Ba-mẹ-Bee-Leo';
+    var readFamily = function () {
+      var res = { enabled: true, text: familyDefault };
+      try {
+        var raw = root.localStorage.getItem(familyKey);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            if (typeof parsed.enabled === 'boolean')
+              res.enabled = parsed.enabled;
+            if (typeof parsed.text === 'string')
+              res.text = parsed.text.trim().slice(0, 48);
+          }
+        }
+      } catch (_) {}
+      return res;
+    };
+    var renderFamily = function () {
+      var badge = document.getElementById('familyBadge');
+      if (!badge) return;
+      var cur = readFamily();
+      badge.textContent = cur.text;
+      badge.hidden = !cur.enabled || !cur.text;
+    };
+    root.HomeFamilyLabel = {
+      get: readFamily,
+      render: renderFamily,
+      set: function (changes) {
+        var cur = readFamily();
+        var next = {
+          enabled:
+            changes && typeof changes.enabled === 'boolean'
+              ? changes.enabled
+              : cur.enabled,
+          text:
+            changes && typeof changes.text === 'string'
+              ? changes.text.trim().slice(0, 48)
+              : cur.text
+        };
+        try {
+          root.localStorage.setItem(familyKey, JSON.stringify(next));
+        } catch (_) {}
+        renderFamily();
+        try {
+          var evt = document.createEvent('Event');
+          evt.initEvent('home-family-label-change', false, false);
+          document.dispatchEvent(evt);
+        } catch (_) {}
+        return next;
+      }
+    };
+    renderFamily();
+  }
   var paths = [
     'M3 11L12 3l9 8M5 10v11h14V10M9 21v-7h6v7',
     'M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 0-4h-1a2 2 0 0 1 0-4h4a4 4 0 0 0 4-4c0-4-5-6-9-6zM7 10h.01M10 6h.01M16 7h.01',
@@ -247,61 +313,6 @@
         });
       if (group.id === 'home' && root.HomeI18n) mountClockFormat(pane);
       if (group.id === 'appearance') {
-        if (!root.HomeFamilyLabel) {
-          var familyKey = 'tvhome.familyLabel.v1';
-          var familyDefault = 'Ba-mẹ-Bee-Leo';
-          var readFamily = function () {
-            var res = { enabled: true, text: familyDefault };
-            try {
-              var raw = root.localStorage.getItem(familyKey);
-              if (raw) {
-                var parsed = JSON.parse(raw);
-                if (parsed && typeof parsed === 'object') {
-                  if (typeof parsed.enabled === 'boolean')
-                    res.enabled = parsed.enabled;
-                  if (typeof parsed.text === 'string')
-                    res.text = parsed.text.trim().slice(0, 48);
-                }
-              }
-            } catch (_) {}
-            return res;
-          };
-          var renderFamily = function () {
-            var badge = document.getElementById('familyBadge');
-            if (!badge) return;
-            var cur = readFamily();
-            badge.textContent = cur.text;
-            badge.hidden = !cur.enabled || !cur.text;
-          };
-          root.HomeFamilyLabel = {
-            get: readFamily,
-            render: renderFamily,
-            set: function (changes) {
-              var cur = readFamily();
-              var next = {
-                enabled:
-                  changes && typeof changes.enabled === 'boolean'
-                    ? changes.enabled
-                    : cur.enabled,
-                text:
-                  changes && typeof changes.text === 'string'
-                    ? changes.text.trim().slice(0, 48)
-                    : cur.text
-              };
-              try {
-                root.localStorage.setItem(familyKey, JSON.stringify(next));
-              } catch (_) {}
-              renderFamily();
-              try {
-                var evt = document.createEvent('Event');
-                evt.initEvent('home-family-label-change', false, false);
-                document.dispatchEvent(evt);
-              } catch (_) {}
-              return next;
-            }
-          };
-          renderFamily();
-        }
         var familyHeading = document.createElement('h4');
         familyHeading.id = 'home-family-label-heading';
         familyHeading.className = 'settings-subheading';
@@ -591,6 +602,15 @@
     'keydown',
     function (e) {
       if (root.HomeThemePanel && HomeThemePanel.handlesKey(e)) return;
+      var active = document.activeElement;
+      if (
+        active &&
+        active.tagName === 'INPUT' &&
+        [13, 37, 39].indexOf(e.keyCode) >= 0
+      ) {
+        e.stopImmediatePropagation();
+        return;
+      }
       views.forEach(function (view) {
         if (
           view.panel.offsetHeight &&

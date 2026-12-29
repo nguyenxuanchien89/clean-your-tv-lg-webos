@@ -408,7 +408,9 @@
             return;
           }
           root.clearTimeout(session.fadeTimer);
+          incoming.className = '';
           incoming.hidden = false;
+          void incoming.offsetWidth;
           incoming.className = 'photo-visible';
           if (outgoing !== incoming) outgoing.className = '';
           activeLayer = incoming;

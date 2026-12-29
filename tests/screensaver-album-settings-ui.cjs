@@ -246,7 +246,18 @@ const root = path.resolve(__dirname, '..');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.clock.runFor(50);
 
-    // 5. Add photos starts multi:true receiver, receives 2 photos calling next() after each, Done stops cleanly
+    // 5. Add photos starts multi:true receiver, receives 2 photos calling next() after each,
+    // updates receiver.expiresAt from next(), does not decode Manage Album thumbnails while collapsed, and Done stops cleanly
+    const manageInitiallyCollapsed = await page.evaluate(() => {
+      const box = document.getElementById('screensaverAlbumManage');
+      const toggle = document.getElementById('screensaverAlbumManageToggle');
+      return !!toggle && !!box && box.hidden === true;
+    });
+    assert.equal(
+      manageInitiallyCollapsed,
+      true,
+      'Manage album starts collapsed to prevent eager 4K decodes'
+    );
     await page.evaluate(() =>
       document.getElementById('screensaverImport-album').click()
     );
@@ -255,7 +266,9 @@ const root = path.resolve(__dirname, '..');
       events: receiverEvents,
       count: albumItems.length,
       counterText: document.getElementById('screensaverReceiverCount')
-        .textContent
+        .textContent,
+      listChildren: document.getElementById('screensaverAlbumList').children
+        .length
     }));
     assert.equal(multiStatus.events[0].op, 'start');
     assert.equal(multiStatus.events[0].opts.multi, true);
@@ -266,6 +279,11 @@ const root = path.resolve(__dirname, '..');
     );
     assert.equal(multiStatus.count, 4);
     assert.ok(multiStatus.counterText.includes('2'));
+    assert.equal(
+      multiStatus.listChildren,
+      0,
+      'Manage album does not decode thumbnails while collapsed'
+    );
 
     await page.evaluate(() =>
       document.getElementById('screensaverReceiverDone').click()
@@ -276,7 +294,11 @@ const root = path.resolve(__dirname, '..');
       'Done stops multi receiver'
     );
 
-    // 6. Manage album individual delete + clear all (with fallback when empty)
+    // 6. Expanding Manage album populates list; individual delete + clear all work cleanly
+    await page.evaluate(() =>
+      document.getElementById('screensaverAlbumManageToggle').click()
+    );
+    await page.clock.runFor(50);
     await page.evaluate(() => {
       const btn = document.querySelector('#screensaverAlbumList button');
       if (btn) btn.click();

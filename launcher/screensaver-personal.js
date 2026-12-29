@@ -218,10 +218,19 @@
           var targetSeq = staticSmall
             ? ids.length
             : Math.max(4, lastServedSeq + 4);
+          var staticExhausted = false;
           function fill() {
             check();
-            if (nextSeq >= targetSeq) return;
-            return uploadNextValid(ids.length).then(fill, function () {});
+            if (nextSeq >= targetSeq || (staticSmall && staticExhausted))
+              return;
+            var remaining = staticSmall ? ids.length - queueIndex : ids.length;
+            if (staticSmall && remaining <= 0) {
+              staticExhausted = true;
+              return;
+            }
+            return uploadNextValid(remaining).then(fill, function () {
+              if (staticSmall) staticExhausted = true;
+            });
           }
           return fill();
         })

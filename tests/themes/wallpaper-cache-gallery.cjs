@@ -170,6 +170,27 @@ async function uploadSlot(c, sessionId, seq, bytes, mediaType) {
       'pinned slot 1 still serves 200'
     );
 
+    // Abandoned pendingSlot from a failed/interrupted write recovers cleanly on retry for same seq
+    const retryBuf = makeJpeg(7);
+    await c.start({
+      sessionId,
+      gallerySlot: {
+        seq: 7,
+        mediaType: 'image/jpeg',
+        size: retryBuf.length,
+        sha256: sha256(retryBuf)
+      }
+    });
+    c.write({
+      sessionId,
+      quality: 'slot-7',
+      offset: 0,
+      data: retryBuf.slice(0, 6).toString('base64')
+    });
+    const r7 = await uploadSlot(c, sessionId, 7, retryBuf, 'image/jpeg');
+    assert.ok(r7.count >= 1 && r7.count <= 5);
+    assert.equal(c.keepAlive({ sessionId }).nextSeq, 8);
+
     // Reject foreign origin, wrong token, and non-GET/HEAD methods.
     assert.equal(
       (await get(opened.galleryUrl, 'GET', { Origin: 'https://evil.test' }))

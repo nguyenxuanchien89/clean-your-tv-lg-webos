@@ -142,7 +142,43 @@ function overlaps(a, b) {
     assert.equal(await toggle.getAttribute('aria-checked'), 'true');
     assert.equal(await input.inputValue(), 'Ba-mẹ-Bee-Leo');
 
-    // 3. Edit text live and verify persistence across reload
+    // 3. Verify ArrowLeft/ArrowRight/Enter do not hijack focus or preventDefault on #homeFamilyLabelInput
+    await input.focus();
+    const keyResult = await page.evaluate(() => {
+      const el = document.getElementById('homeFamilyLabelInput');
+      const results = [];
+      for (const code of [37, 39, 13]) {
+        const evt = new KeyboardEvent('keydown', {
+          keyCode: code,
+          which: code,
+          bubbles: true,
+          cancelable: true
+        });
+        el.dispatchEvent(evt);
+        results.push({
+          code,
+          defaultPrevented: evt.defaultPrevented,
+          activeId: document.activeElement && document.activeElement.id
+        });
+      }
+      return results;
+    });
+    for (const r of keyResult) {
+      assert.equal(
+        r.defaultPrevented,
+        false,
+        'key ' +
+          r.code +
+          ' must not be preventDefaulted on #homeFamilyLabelInput'
+      );
+      assert.equal(
+        r.activeId,
+        'homeFamilyLabelInput',
+        'key ' + r.code + ' must keep focus in #homeFamilyLabelInput'
+      );
+    }
+
+    // 4. Edit text live and verify persistence across reload
     await input.fill('Gia đình nhỏ');
     await page.waitForTimeout(100);
     assert.equal(
